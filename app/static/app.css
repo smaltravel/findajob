@@ -101,3 +101,6 @@ footer { max-width: 980px; margin: 0 auto 2rem; padding: 0 1.5rem; color: var(--
 .nested { border: 1px solid var(--line); border-radius: 10px; padding: 0.7rem; background: #fbf8f2; }
 ul.plain { margin: 0.4rem 0 0; padding-left: 1.1rem; }
 .row input[type="text"], .row select { width: auto; flex: 1; }
+.date-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 0.5rem; }
+label.check { display: flex; align-items: center; gap: 0.45rem; }
+label.check input { width: auto; }

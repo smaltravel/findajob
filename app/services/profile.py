@@ -15,6 +15,12 @@ from app.services.openrouter_cv import try_normalize_cv_text
 def get_or_create_profile(db: Session) -> Profile:
     profile = db.query(Profile).order_by(Profile.id.asc()).first()
     if profile:
+        migrated = profile_for_storage(profile.data or empty_profile())
+        if migrated != (profile.data or {}):
+            profile.data = migrated
+            db.commit()
+            db.refresh(profile)
+            _write_profile_json(profile)
         return profile
     profile = Profile(data=empty_profile(), raw_text="", source_filename="")
     db.add(profile)

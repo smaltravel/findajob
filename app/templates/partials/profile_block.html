@@ -32,9 +32,18 @@
         <label>Name <input type="text" name="name" value="{{ data.name }}"></label>
         <label>Email <input type="text" name="email" value="{{ data.email }}"></label>
         <label>Phone <input type="text" name="phone" value="{{ data.phone }}"></label>
-        <label>Total experience (months) <input type="number" min="0" name="total_experience_months" value="{{ data.total_experience_months }}"></label>
+        <label>City <input type="text" name="city" value="{{ data.location.city }}"></label>
+        <label>Country <input type="text" name="country" value="{{ data.location.country }}"></label>
+        <label>Work preference
+          <select name="location_type">
+            {% for option in location_types %}
+              <option value="{{ option }}" {% if data.location.location_type == option %}selected{% endif %}>{{ option }}</option>
+            {% endfor %}
+          </select>
+        </label>
+        <p class="muted">Total experience is calculated from the Experience block: {{ data.total_experience_months }} months.</p>
       {% elif block_name == "summary" %}
-        <label>Summary <textarea class="short" name="summary">{{ data.summary }}</textarea></label>
+        <label>About <textarea class="short" name="summary">{{ data.summary }}</textarea></label>
       {% elif block_name == "skills" %}
         <div id="skills-rows" class="stack">
           {% for skill in data.skills %}
@@ -71,7 +80,28 @@
             <div class="nested" data-row>
               <label>Position <input type="text" name="position" value="{{ item.position }}"></label>
               <label>Company <input type="text" name="company" value="{{ item.company }}"></label>
-              <label>Months <input type="number" min="0" name="exp_months" value="{{ item.total_months }}"></label>
+              <div class="date-grid">
+                <label>Start month
+                  <select name="exp_start_month">
+                    <option value="">—</option>
+                    {% for month in months %}
+                      <option value="{{ month }}" {% if item.start_month == month %}selected{% endif %}>{{ month_labels[month] }}</option>
+                    {% endfor %}
+                  </select>
+                </label>
+                <label>Start year <input type="number" min="1950" max="2100" name="exp_start_year" value="{{ item.start_year or '' }}"></label>
+                <label>End month
+                  <select name="exp_end_month" data-end-date>
+                    <option value="">—</option>
+                    {% for month in months %}
+                      <option value="{{ month }}" {% if item.end_month == month %}selected{% endif %}>{{ month_labels[month] }}</option>
+                    {% endfor %}
+                  </select>
+                </label>
+                <label>End year <input type="number" min="1950" max="2100" name="exp_end_year" data-end-date value="{{ item.end_year or '' }}"></label>
+              </div>
+              <input type="hidden" name="exp_current" data-current-value value="{{ '1' if item.current else '0' }}">
+              <label class="check"><input type="checkbox" data-current-toggle {% if item.current %}checked{% endif %}> Currently employed</label>
               <label>Description <textarea class="short" name="description">{{ item.description }}</textarea></label>
               <button type="button" class="secondary" data-remove-row>Remove role</button>
             </div>
@@ -79,7 +109,24 @@
             <div class="nested" data-row>
               <label>Position <input type="text" name="position" value=""></label>
               <label>Company <input type="text" name="company" value=""></label>
-              <label>Months <input type="number" min="0" name="exp_months" value="0"></label>
+              <div class="date-grid">
+                <label>Start month
+                  <select name="exp_start_month">
+                    <option value="">—</option>
+                    {% for month in months %}<option value="{{ month }}">{{ month_labels[month] }}</option>{% endfor %}
+                  </select>
+                </label>
+                <label>Start year <input type="number" min="1950" max="2100" name="exp_start_year" value=""></label>
+                <label>End month
+                  <select name="exp_end_month" data-end-date>
+                    <option value="">—</option>
+                    {% for month in months %}<option value="{{ month }}">{{ month_labels[month] }}</option>{% endfor %}
+                  </select>
+                </label>
+                <label>End year <input type="number" min="1950" max="2100" name="exp_end_year" data-end-date value=""></label>
+              </div>
+              <input type="hidden" name="exp_current" data-current-value value="0">
+              <label class="check"><input type="checkbox" data-current-toggle> Currently employed</label>
               <label>Description <textarea class="short" name="description"></textarea></label>
               <button type="button" class="secondary" data-remove-row>Remove role</button>
             </div>
@@ -99,21 +146,57 @@
               </label>
               <label>Title <input type="text" name="edu_title" value="{{ item.title }}"></label>
               <label>Institution <input type="text" name="institution" value="{{ item.institution }}"></label>
-              <label>Months <input type="number" min="0" name="edu_months" value="{{ item.total_months }}"></label>
+              <div class="date-grid">
+                <label>Start month
+                  <select name="edu_start_month">
+                    <option value="">—</option>
+                    {% for month in months %}
+                      <option value="{{ month }}" {% if item.start_month == month %}selected{% endif %}>{{ month_labels[month] }}</option>
+                    {% endfor %}
+                  </select>
+                </label>
+                <label>Start year <input type="number" min="1950" max="2100" name="edu_start_year" value="{{ item.start_year or '' }}"></label>
+                <label>End month
+                  <select name="edu_end_month" data-end-date>
+                    <option value="">—</option>
+                    {% for month in months %}
+                      <option value="{{ month }}" {% if item.end_month == month %}selected{% endif %}>{{ month_labels[month] }}</option>
+                    {% endfor %}
+                  </select>
+                </label>
+                <label>End year <input type="number" min="1950" max="2100" name="edu_end_year" data-end-date value="{{ item.end_year or '' }}"></label>
+              </div>
+              <input type="hidden" name="edu_current" data-current-value value="{{ '1' if item.current else '0' }}">
+              <label class="check"><input type="checkbox" data-current-toggle {% if item.current %}checked{% endif %}> Ongoing</label>
               <button type="button" class="secondary" data-remove-row>Remove education</button>
             </div>
           {% else %}
             <div class="nested" data-row>
               <label>Degree
                 <select name="degree">
-                  {% for degree in education_degrees %}
-                    <option value="{{ degree }}">{{ degree }}</option>
-                  {% endfor %}
+                  {% for degree in education_degrees %}<option value="{{ degree }}">{{ degree }}</option>{% endfor %}
                 </select>
               </label>
               <label>Title <input type="text" name="edu_title" value=""></label>
               <label>Institution <input type="text" name="institution" value=""></label>
-              <label>Months <input type="number" min="0" name="edu_months" value="0"></label>
+              <div class="date-grid">
+                <label>Start month
+                  <select name="edu_start_month">
+                    <option value="">—</option>
+                    {% for month in months %}<option value="{{ month }}">{{ month_labels[month] }}</option>{% endfor %}
+                  </select>
+                </label>
+                <label>Start year <input type="number" min="1950" max="2100" name="edu_start_year" value=""></label>
+                <label>End month
+                  <select name="edu_end_month" data-end-date>
+                    <option value="">—</option>
+                    {% for month in months %}<option value="{{ month }}">{{ month_labels[month] }}</option>{% endfor %}
+                  </select>
+                </label>
+                <label>End year <input type="number" min="1950" max="2100" name="edu_end_year" data-end-date value=""></label>
+              </div>
+              <input type="hidden" name="edu_current" data-current-value value="0">
+              <label class="check"><input type="checkbox" data-current-toggle> Ongoing</label>
               <button type="button" class="secondary" data-remove-row>Remove education</button>
             </div>
           {% endfor %}
@@ -136,7 +219,7 @@
               <input type="text" name="language_name" value="" placeholder="Language">
               <select name="language_level">
                 {% for option in language_levels %}
-                  <option value="{{ option }}" {% if option == 60 %}selected{% endif %}>{{ language_labels[option] }}</option>
+                  <option value="{{ option }}" {% if option == "b2" %}selected{% endif %}>{{ language_labels[option] }}</option>
                 {% endfor %}
               </select>
               <button type="button" class="icon-btn ghost" data-remove-row title="Remove" aria-label="Remove language">×</button>
@@ -144,16 +227,6 @@
           {% endfor %}
         </div>
         <button type="button" class="secondary" data-add-row="#language-rows" data-template="#language-row-template">Add language</button>
-      {% elif block_name == "location" %}
-        <label>City <input type="text" name="city" value="{{ data.location.city }}"></label>
-        <label>Country <input type="text" name="country" value="{{ data.location.country }}"></label>
-        <label>Work preference
-          <select name="location_type">
-            {% for option in location_types %}
-              <option value="{{ option }}" {% if data.location.location_type == option %}selected{% endif %}>{{ option }}</option>
-            {% endfor %}
-          </select>
-        </label>
       {% endif %}
     </form>
   {% else %}
@@ -162,6 +235,9 @@
         <div><dt>Name</dt><dd>{{ data.name or "—" }}</dd></div>
         <div><dt>Email</dt><dd>{{ data.email or "—" }}</dd></div>
         <div><dt>Phone</dt><dd>{{ data.phone or "—" }}</dd></div>
+        <div><dt>City</dt><dd>{{ data.location.city or "—" }}</dd></div>
+        <div><dt>Country</dt><dd>{{ data.location.country or "—" }}</dd></div>
+        <div><dt>Preference</dt><dd>{{ data.location.location_type }}</dd></div>
         <div><dt>Total experience</dt><dd>{{ data.total_experience_months }} months</dd></div>
       </dl>
     {% elif block_name == "summary" %}
@@ -179,7 +255,7 @@
         {% for item in data.experience %}
           <div class="nested">
             <b>{{ item.position or "Role" }}</b> — {{ item.company or "—" }}
-            <p class="muted">{{ item.total_months }} months</p>
+            <p class="muted">{{ item|period }}</p>
             {% if item.description %}<p>{{ item.description }}</p>{% endif %}
           </div>
         {% endfor %}
@@ -189,7 +265,7 @@
         {% for item in data.education %}
           <div class="nested">
             <b>{{ item.title or item.degree }}</b> ({{ item.degree }}) — {{ item.institution or "—" }}
-            <p class="muted">{{ item.total_months }} months</p>
+            <p class="muted">{{ item|period }}</p>
           </div>
         {% endfor %}
       {% else %}<p class="muted">No education yet.</p>{% endif %}
@@ -201,12 +277,6 @@
           {% endfor %}
         </ul>
       {% else %}<p class="muted">No languages yet.</p>{% endif %}
-    {% elif block_name == "location" %}
-      <dl class="view-grid">
-        <div><dt>City</dt><dd>{{ data.location.city or "—" }}</dd></div>
-        <div><dt>Country</dt><dd>{{ data.location.country or "—" }}</dd></div>
-        <div><dt>Preference</dt><dd>{{ data.location.location_type }}</dd></div>
-      </dl>
     {% endif %}
   {% endif %}
 </section>

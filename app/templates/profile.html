@@ -49,7 +49,24 @@
     <div class="nested" data-row>
       <label>Position <input type="text" name="position" value=""></label>
       <label>Company <input type="text" name="company" value=""></label>
-      <label>Months <input type="number" min="0" name="exp_months" value="0"></label>
+      <div class="date-grid">
+        <label>Start month
+          <select name="exp_start_month">
+            <option value="">—</option>
+            {% for month in months %}<option value="{{ month }}">{{ month_labels[month] }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Start year <input type="number" min="1950" max="2100" name="exp_start_year" value=""></label>
+        <label>End month
+          <select name="exp_end_month" data-end-date>
+            <option value="">—</option>
+            {% for month in months %}<option value="{{ month }}">{{ month_labels[month] }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>End year <input type="number" min="1950" max="2100" name="exp_end_year" data-end-date value=""></label>
+      </div>
+      <input type="hidden" name="exp_current" data-current-value value="0">
+      <label class="check"><input type="checkbox" data-current-toggle> Currently employed</label>
       <label>Description <textarea class="short" name="description"></textarea></label>
       <button type="button" class="secondary" data-remove-row>Remove role</button>
     </div>
@@ -65,7 +82,24 @@
       </label>
       <label>Title <input type="text" name="edu_title" value=""></label>
       <label>Institution <input type="text" name="institution" value=""></label>
-      <label>Months <input type="number" min="0" name="edu_months" value="0"></label>
+      <div class="date-grid">
+        <label>Start month
+          <select name="edu_start_month">
+            <option value="">—</option>
+            {% for month in months %}<option value="{{ month }}">{{ month_labels[month] }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>Start year <input type="number" min="1950" max="2100" name="edu_start_year" value=""></label>
+        <label>End month
+          <select name="edu_end_month" data-end-date>
+            <option value="">—</option>
+            {% for month in months %}<option value="{{ month }}">{{ month_labels[month] }}</option>{% endfor %}
+          </select>
+        </label>
+        <label>End year <input type="number" min="1950" max="2100" name="edu_end_year" data-end-date value=""></label>
+      </div>
+      <input type="hidden" name="edu_current" data-current-value value="0">
+      <label class="check"><input type="checkbox" data-current-toggle> Ongoing</label>
       <button type="button" class="secondary" data-remove-row>Remove education</button>
     </div>
   </template>
@@ -74,19 +108,12 @@
       <input type="text" name="language_name" value="" placeholder="Language">
       <select name="language_level">
         {% for option in language_levels %}
-          <option value="{{ option }}" {% if option == 60 %}selected{% endif %}>{{ language_labels[option] }}</option>
+          <option value="{{ option }}" {% if option == "b2" %}selected{% endif %}>{{ language_labels[option] }}</option>
         {% endfor %}
       </select>
       <button type="button" class="icon-btn ghost" data-remove-row title="Remove" aria-label="Remove language">×</button>
     </div>
   </template>
-
-  {% if profile.raw_text %}
-    <section class="card">
-      <h2>Extracted text</h2>
-      <pre style="white-space:pre-wrap; font-size:0.85rem">{{ profile.raw_text }}</pre>
-    </section>
-  {% endif %}
 {% endblock %}
 {% block scripts %}
   <script src="/static/profile.js"></script>

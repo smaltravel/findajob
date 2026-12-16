@@ -8,7 +8,7 @@ from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 
-from app.cv_schema import normalize_profile_dict
+from app.cv_schema import LANGUAGE_LABELS, format_period, normalize_profile_dict
 
 
 def _months_label(months: int) -> str:
@@ -73,7 +73,7 @@ def compose_cv_pdf(profile_data: dict[str, Any]) -> bytes:
     )
 
     if profile.get("summary"):
-        story.append(Paragraph("Summary", heading))
+        story.append(Paragraph("About", heading))
         story.append(Paragraph(profile["summary"], body))
 
     if profile.get("skills"):
@@ -85,7 +85,7 @@ def compose_cv_pdf(profile_data: dict[str, Any]) -> bytes:
         for item in profile["experience"]:
             title = f"<b>{item.get('position') or 'Role'}</b> — {item.get('company') or ''}"
             story.append(Paragraph(title, body))
-            story.append(Paragraph(_months_label(item.get("total_months") or 0), muted))
+            story.append(Paragraph(format_period(item), muted))
             if item.get("description"):
                 story.append(Paragraph(item["description"], body))
             story.append(Spacer(1, 4))
@@ -98,11 +98,14 @@ def compose_cv_pdf(profile_data: dict[str, Any]) -> bytes:
                 f"({item.get('degree')}) — {item.get('institution') or ''}"
             )
             story.append(Paragraph(line, body))
-            story.append(Paragraph(_months_label(item.get("total_months") or 0), muted))
+            story.append(Paragraph(format_period(item), muted))
 
     if profile.get("languages"):
         story.append(Paragraph("Languages", heading))
-        langs = ", ".join(f"{name} ({level})" for name, level in profile["languages"].items())
+        langs = ", ".join(
+            f"{name} ({LANGUAGE_LABELS.get(level, level)})"
+            for name, level in profile["languages"].items()
+        )
         story.append(Paragraph(langs, body))
 
     if profile.get("industries"):

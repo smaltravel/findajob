@@ -7,10 +7,12 @@ from app.services.openrouter import OpenRouterError, complete_json
 
 SYSTEM_PROMPT = """You normalize CVs into a structured JSON profile.
 Use only facts present in the CV text. Do not invent employers, dates, or skills.
-Language proficiency must be one of 15, 30, 45, 60, 75, 90, 100.
+Language proficiency must be one of native, a1, a2, b1, b2, c1, c2.
 Education degree must be one of bachelor, master, phd, diploma, college, high_school, course.
 location.location_type must be remote, onsite, hybrid, or any.
-total_months values are integers. Estimate months from dates when needed.
+Experience and education dates use start_month, start_year, end_month, end_year.
+If a role or study is ongoing, set current to true and leave end_month and end_year null.
+Do not invent total_experience_months; it is computed from experience dates.
 """
 
 
