@@ -49,6 +49,13 @@ def save_profile_data(db: Session, data: dict, *, raw_text: str | None = None) -
     return profile, errors
 
 
+def save_profile_block(db: Session, patch: dict) -> tuple[Profile, list[str]]:
+    from app.profile_blocks import merge_block
+
+    current = load_profile_dict(db)
+    return save_profile_data(db, merge_block(current, patch))
+
+
 def ingest_cv_file(db: Session, upload_path: Path, original_name: str) -> tuple[Profile, str]:
     raw_text = extract_text(upload_path)
     profile = get_or_create_profile(db)
@@ -66,13 +73,13 @@ def ingest_cv_file(db: Session, upload_path: Path, original_name: str) -> tuple[
         if normalized:
             data = normalized
             used_llm = 1
-            note = "CV normalized with OpenRouter. Review and edit the JSON below."
+            note = "CV normalized with OpenRouter. Review and edit the profile blocks below."
         elif has_existing:
-            note = f"OpenRouter normalize failed ({error}). Saved raw text and kept the current JSON profile."
+            note = f"OpenRouter normalize failed ({error}). Saved raw text and kept the current profile."
         else:
             note = f"OpenRouter normalize failed ({error}). Saved raw text and an empty profile."
     elif has_existing:
-        note = "Saved extracted text. OpenRouter key is missing, so the current JSON profile was kept for you to edit."
+        note = "Saved extracted text. OpenRouter key is missing, so the current profile was kept for you to edit."
     profile.data = data
     profile.normalized_with_llm = used_llm
     db.commit()

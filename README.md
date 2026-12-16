@@ -18,7 +18,7 @@ pip install -r requirements-local.txt
 cp .env.example .env
 ```
 
-Edit `.env` and set `OPENROUTER_API_KEY` if you want automatic CV normalization and optional LLM match notes. Without a key the app still runs: CV text is saved, you edit the JSON profile yourself, and matching uses local metrics only.
+Edit `.env` and set `OPENROUTER_API_KEY` if you want automatic CV normalization and optional LLM match notes. Without a key the app still runs: CV text is saved, you edit the profile blocks yourself, and matching uses local metrics only.
 
 ### Run locally
 
@@ -29,7 +29,7 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 
 Open <http://127.0.0.1:8000>.
 
-- **Profile**: upload a PDF or DOCX, review extracted text, edit the JSON profile (`schemas/cv-schema.json`), download a PDF composed from that JSON.
+- **Profile**: upload a PDF or DOCX, review extracted text, edit profile blocks that map to `schemas/cv-schema.json` (pencil to edit, check to save), download a PDF composed from that JSON.
 - **Shortlist**: fetch BA fixture vacancies, keep (`packet_ready`) or skip, then update tracker status (`new`, `skipped`, `packet_ready`, `applied`, `reject`, `invite`, `ghost`).
 - Runtime files live in gitignored `data/` (`findajob.db`, `profile.json`, uploads).
 

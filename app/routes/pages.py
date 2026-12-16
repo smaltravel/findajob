@@ -1,22 +1,22 @@
 from __future__ import annotations
 
-import json
 from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 
 from app.config import settings
-from app.cv_schema import EDUCATION_DEGREES, LOCATION_TYPES, empty_profile, normalize_profile_dict
+from app.cv_schema import empty_profile, normalize_profile_dict
 from app.db import get_db
 from app.models import APPLICATION_STATUSES
+from app.profile_blocks import PROFILE_BLOCKS, block_context, parse_block_form
 from app.services.extract import ExtractError
 from app.services.jobs import ingest_vacancies, list_jobs, set_application_status, status_counts
 from app.services.pdf_cv import compose_cv_pdf
-from app.services.profile import get_or_create_profile, ingest_cv_file, save_profile_data
+from app.services.profile import get_or_create_profile, ingest_cv_file, save_profile_block
 
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
@@ -24,23 +24,52 @@ templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 router = APIRouter()
 
 
-def _profile_context(request: Request, db: Session, message: str = "", errors: list[str] | None = None):
+def _profile_context(
+    request: Request,
+    db: Session,
+    message: str = "",
+    errors: list[str] | None = None,
+    editing_block: str = "",
+):
     profile = get_or_create_profile(db)
     data = normalize_profile_dict(profile.data)
-    return templates.TemplateResponse(
-        request,
-        "profile.html",
-        {
-            "profile": profile,
-            "data": data,
-            "profile_json": json.dumps(data, indent=2, ensure_ascii=False),
-            "message": message,
-            "errors": errors or [],
-            "llm_enabled": settings.llm_enabled,
-            "education_degrees": EDUCATION_DEGREES,
-            "location_types": LOCATION_TYPES,
-        },
-    )
+    context = {
+        "profile": profile,
+        "data": data,
+        "message": message,
+        "errors": errors or [],
+        "llm_enabled": settings.llm_enabled,
+        "editing_block": editing_block,
+        "mode": "view",
+        "block_message": "",
+        "block_errors": [],
+    }
+    context.update(block_context())
+    return templates.TemplateResponse(request, "profile.html", context)
+
+
+def _block_response(
+    request: Request,
+    db: Session,
+    block_name: str,
+    *,
+    mode: str = "view",
+    block_message: str = "",
+    block_errors: list[str] | None = None,
+):
+    if block_name not in PROFILE_BLOCKS:
+        raise HTTPException(status_code=404, detail="Unknown profile block")
+    profile = get_or_create_profile(db)
+    context = {
+        "profile": profile,
+        "data": normalize_profile_dict(profile.data),
+        "block_name": block_name,
+        "mode": mode,
+        "block_message": block_message,
+        "block_errors": block_errors or [],
+    }
+    context.update(block_context())
+    return templates.TemplateResponse(request, "partials/profile_block.html", context)
 
 
 def _jobs_context(request: Request, db: Session, message: str = "", status: str | None = None):
@@ -101,22 +130,42 @@ async def profile_upload(
     return RedirectResponse(url=f"/profile?msg={quote(note)}", status_code=303)
 
 
-@router.post("/profile/save", response_class=HTMLResponse)
-async def profile_save(
-    request: Request,
-    db: Session = Depends(get_db),
-    profile_json: str = Form(...),
-):
+@router.get("/profile/blocks/{block_name}", response_class=HTMLResponse)
+def profile_block_view(request: Request, block_name: str, db: Session = Depends(get_db)):
+    return _block_response(request, db, block_name, mode="view")
+
+
+@router.get("/profile/blocks/{block_name}/edit", response_class=HTMLResponse)
+def profile_block_edit(request: Request, block_name: str, db: Session = Depends(get_db)):
+    return _block_response(request, db, block_name, mode="edit")
+
+
+@router.post("/profile/blocks/{block_name}", response_class=HTMLResponse)
+async def profile_block_save(request: Request, block_name: str, db: Session = Depends(get_db)):
+    if block_name not in PROFILE_BLOCKS:
+        raise HTTPException(status_code=404, detail="Unknown profile block")
+    form = await request.form()
     try:
-        parsed = json.loads(profile_json)
-    except json.JSONDecodeError as exc:
-        return _profile_context(request, db, errors=[f"JSON is invalid: {exc}"])
-    if not isinstance(parsed, dict):
-        return _profile_context(request, db, errors=["Profile JSON must be an object."])
-    _profile, errors = save_profile_data(db, parsed)
+        patch = parse_block_form(block_name, form)
+    except ValueError as exc:
+        return _block_response(request, db, block_name, mode="edit", block_errors=[str(exc)])
+    _profile, errors = save_profile_block(db, patch)
     if errors:
-        message = "Profile saved with schema warnings."
-        return _profile_context(request, db, message=message, errors=errors)
+        return _block_response(
+            request,
+            db,
+            block_name,
+            mode="edit",
+            block_errors=errors,
+        )
+    if request.headers.get("HX-Request"):
+        return _block_response(
+            request,
+            db,
+            block_name,
+            mode="view",
+            block_message="Saved.",
+        )
     return RedirectResponse(url="/profile?msg=Profile saved.", status_code=303)
 
 
