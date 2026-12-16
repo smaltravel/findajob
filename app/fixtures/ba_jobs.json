@@ -1,0 +1,62 @@
+[
+  {
+    "external_id": "BA-10001",
+    "title": "Python Backend Developer",
+    "employer": "Nordlicht Software GmbH",
+    "location": "Berlin",
+    "url": "https://www.arbeitsagentur.de/jobsuche/jobdetail/BA-10001",
+    "description": "Build FastAPI services, SQLite/Postgres data layers, and internal tools. Python, SQL, REST APIs, and Git required. Hybrid work in Berlin.",
+    "published_at": "2026-12-10",
+    "source": "ba"
+  },
+  {
+    "external_id": "BA-10002",
+    "title": "Pflegefachkraft (m/w/d)",
+    "employer": "Klinikum Mitte",
+    "location": "Hamburg",
+    "url": "https://www.arbeitsagentur.de/jobsuche/jobdetail/BA-10002",
+    "description": "Stationäre Pflege, Dokumentation, Patientenbetreuung. Examinierte Pflegefachkraft. Schichtarbeit vor Ort.",
+    "published_at": "2026-12-11",
+    "source": "ba"
+  },
+  {
+    "external_id": "BA-10003",
+    "title": "Data Analyst",
+    "employer": "Rhein Analytics",
+    "location": "Köln / remote",
+    "url": "https://www.arbeitsagentur.de/jobsuche/jobdetail/BA-10003",
+    "description": "SQL, Python, dashboards, and stakeholder reporting. Experience with job-market or operations data is a plus. Remote within Germany.",
+    "published_at": "2026-12-09",
+    "source": "ba"
+  },
+  {
+    "external_id": "BA-10004",
+    "title": "Elektrotechniker Instandhaltung",
+    "employer": "Werk Ost GmbH",
+    "location": "Leipzig",
+    "url": "https://www.arbeitsagentur.de/jobsuche/jobdetail/BA-10004",
+    "description": "Wartung von Produktionsanlagen, SPS, Schaltpläne. Ausbildung Elektrotechnik. Arbeit vor Ort in Leipzig.",
+    "published_at": "2026-12-08",
+    "source": "ba"
+  },
+  {
+    "external_id": "BA-10005",
+    "title": "Junior Product Manager",
+    "employer": "Havel Digital",
+    "location": "Berlin",
+    "url": "https://www.arbeitsagentur.de/jobsuche/jobdetail/BA-10005",
+    "description": "Coordinate discovery, write specs, and work with engineering. Communication, roadmaps, and basic SQL. Hybrid Berlin.",
+    "published_at": "2026-12-12",
+    "source": "ba"
+  },
+  {
+    "external_id": "BA-10006",
+    "title": "Full-Stack Entwickler Python/JavaScript",
+    "employer": "Spreewerk Labs",
+    "location": "Potsdam",
+    "url": "https://www.arbeitsagentur.de/jobsuche/jobdetail/BA-10006",
+    "description": "Python, FastAPI, JavaScript, HTML, and SQLite. Build internal recruiting tools. Hybrid, two office days.",
+    "published_at": "2026-12-13",
+    "source": "ba"
+  }
+]

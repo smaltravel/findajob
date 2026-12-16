@@ -1,0 +1,46 @@
+{% extends "base.html" %}
+{% block title %}Findajob · Profile{% endblock %}
+{% block content %}
+  <h1>Profile</h1>
+  {% if message %}<div class="flash ok">{{ message }}</div>{% endif %}
+  {% if errors %}
+    <div class="flash err">
+      <ul class="errors">
+        {% for error in errors %}<li>{{ error }}</li>{% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+
+  <section class="card">
+    <h2>Upload CV</h2>
+    <p class="muted">PDF or DOCX. Text is extracted locally. {% if llm_enabled %}OpenRouter will normalize it to JSON.{% else %}Without an API key the app stores raw text. Edit the JSON profile yourself; an empty schema is used only when no profile exists yet.{% endif %}</p>
+    <form method="post" action="/profile/upload" enctype="multipart/form-data">
+      <label>CV file
+        <input type="file" name="cv_file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" required>
+      </label>
+      <button type="submit">Upload and extract</button>
+    </form>
+    {% if profile.source_filename %}
+      <p class="muted">Last file: {{ profile.source_filename }} · LLM normalized: {{ "yes" if profile.normalized_with_llm else "no" }}</p>
+    {% endif %}
+  </section>
+
+  <section class="card">
+    <h2>Edit JSON</h2>
+    <p class="muted">The JSON profile is the source of truth. Schema: <code>schemas/cv-schema.json</code>.</p>
+    <form method="post" action="/profile/save">
+      <textarea name="profile_json">{{ profile_json }}</textarea>
+      <div class="row" style="margin-top:0.75rem">
+        <button type="submit">Save profile</button>
+        <a class="button secondary" href="/profile/cv.pdf">Download composed PDF</a>
+      </div>
+    </form>
+  </section>
+
+  {% if profile.raw_text %}
+    <section class="card">
+      <h2>Extracted text</h2>
+      <pre style="white-space:pre-wrap; font-size:0.85rem">{{ profile.raw_text }}</pre>
+    </section>
+  {% endif %}
+{% endblock %}

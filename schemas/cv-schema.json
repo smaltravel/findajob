@@ -142,6 +142,21 @@
       "description": "Languages spoken by the person",
       "title": "Languages",
       "type": "object"
+    },
+    "email": {
+      "description": "Contact email",
+      "title": "Email",
+      "type": "string"
+    },
+    "phone": {
+      "description": "Contact phone",
+      "title": "Phone",
+      "type": "string"
+    },
+    "summary": {
+      "description": "Short professional summary",
+      "title": "Summary",
+      "type": "string"
     }
   },
   "required": [

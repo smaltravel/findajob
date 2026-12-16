@@ -2,11 +2,55 @@
 
 Welcome to the Findajob project! An AI-powered job search assistant that helps you find and analyze job opportunities.
 
+## Local MVP (recommended)
+
+This is the local-first path: one user, one Mac, Python venv, FastAPI, SQLite, HTMX/Jinja, and OpenRouter when you have a key. Docker, Celery, Postgres, and the old frontend remain in the repo for the earlier stack; they are not required to run this slice.
+
+### Create a venv and install
+
+Python 3.12 or newer:
+
+```bash
+cd ~/Projects/findajob
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements-local.txt
+cp .env.example .env
+```
+
+Edit `.env` and set `OPENROUTER_API_KEY` if you want automatic CV normalization and optional LLM match notes. Without a key the app still runs: CV text is saved, you edit the JSON profile yourself, and matching uses local metrics only.
+
+### Run locally
+
+```bash
+source .venv/bin/activate
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+Open <http://127.0.0.1:8000>.
+
+- **Profile**: upload a PDF or DOCX, review extracted text, edit the JSON profile (`schemas/cv-schema.json`), download a PDF composed from that JSON.
+- **Shortlist**: fetch BA fixture vacancies, keep (`packet_ready`) or skip, then update tracker status (`new`, `skipped`, `packet_ready`, `applied`, `reject`, `invite`, `ghost`).
+- Runtime files live in gitignored `data/` (`findajob.db`, `profile.json`, uploads).
+
+The live Agentur für Arbeit Jobbörse client is not wired yet (`BA_FETCH_MODE=fixture`). Set `BA_FETCH_MODE=live` only after that adapter exists.
+
+### Share with a friend
+
+1. Push this repo (or send a clone) **without** `.env` or `data/`.
+2. Your friend creates their own `.venv`, copies `.env.example` to `.env`, and adds their own OpenRouter key.
+3. They run the same `uvicorn` command. Each machine keeps its own SQLite profile and tracker.
+
+Do not commit `.venv`, `.env`, or `data/`.
+
 ## Repository Structure
 
 ```text
 findajob/
-├── backend/                 # FastAPI backend with job processing and AI analysis
+├── app/                     # Local MVP: FastAPI + Jinja/HTMX + SQLite
+├── requirements-local.txt   # Slim deps for the local path
+├── .env.example             # OPENROUTER_API_KEY and local settings
+├── backend/                 # Earlier FastAPI backend with job processing and AI analysis
 │   ├── app/                # Main application code
 │   │   ├── core/          # Core functionality (LLM integration, spiders)
 │   │   ├── models.py      # Database models

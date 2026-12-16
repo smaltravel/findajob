@@ -1,0 +1,181 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from urllib.parse import quote
+
+from fastapi import APIRouter, Depends, File, Form, Request, UploadFile
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.templating import Jinja2Templates
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.cv_schema import EDUCATION_DEGREES, LOCATION_TYPES, empty_profile, normalize_profile_dict
+from app.db import get_db
+from app.models import APPLICATION_STATUSES
+from app.services.extract import ExtractError
+from app.services.jobs import ingest_vacancies, list_jobs, set_application_status, status_counts
+from app.services.pdf_cv import compose_cv_pdf
+from app.services.profile import get_or_create_profile, ingest_cv_file, save_profile_data
+
+TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
+templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+
+router = APIRouter()
+
+
+def _profile_context(request: Request, db: Session, message: str = "", errors: list[str] | None = None):
+    profile = get_or_create_profile(db)
+    data = normalize_profile_dict(profile.data)
+    return templates.TemplateResponse(
+        request,
+        "profile.html",
+        {
+            "profile": profile,
+            "data": data,
+            "profile_json": json.dumps(data, indent=2, ensure_ascii=False),
+            "message": message,
+            "errors": errors or [],
+            "llm_enabled": settings.llm_enabled,
+            "education_degrees": EDUCATION_DEGREES,
+            "location_types": LOCATION_TYPES,
+        },
+    )
+
+
+def _jobs_context(request: Request, db: Session, message: str = "", status: str | None = None):
+    jobs = list_jobs(db, status=status)
+    template = "partials/job_list.html" if request.headers.get("HX-Request") else "jobs.html"
+    return templates.TemplateResponse(
+        request,
+        template,
+        {
+            "jobs": jobs,
+            "counts": status_counts(db),
+            "statuses": APPLICATION_STATUSES,
+            "message": message,
+            "active_status": status or "",
+            "ba_mode": settings.ba_fetch_mode,
+        },
+    )
+
+
+@router.get("/", response_class=HTMLResponse)
+def home(request: Request, db: Session = Depends(get_db)):
+    profile = get_or_create_profile(db)
+    data = normalize_profile_dict(profile.data)
+    return templates.TemplateResponse(
+        request,
+        "home.html",
+        {
+            "profile": profile,
+            "data": data,
+            "counts": status_counts(db),
+            "llm_enabled": settings.llm_enabled,
+            "job_total": sum(status_counts(db).values()),
+        },
+    )
+
+
+@router.get("/profile", response_class=HTMLResponse)
+def profile_page(request: Request, db: Session = Depends(get_db), msg: str = ""):
+    return _profile_context(request, db, message=msg)
+
+
+@router.post("/profile/upload", response_class=HTMLResponse)
+async def profile_upload(
+    request: Request,
+    db: Session = Depends(get_db),
+    cv_file: UploadFile = File(...),
+):
+    suffix = Path(cv_file.filename or "").suffix.lower()
+    if suffix not in {".pdf", ".docx"}:
+        return _profile_context(request, db, errors=["Upload a PDF or DOCX file."])
+
+    dest = settings.uploads_dir / f"cv{suffix}"
+    dest.write_bytes(await cv_file.read())
+    try:
+        _profile, note = ingest_cv_file(db, dest, cv_file.filename or dest.name)
+    except ExtractError as exc:
+        return _profile_context(request, db, errors=[str(exc)])
+    return RedirectResponse(url=f"/profile?msg={quote(note)}", status_code=303)
+
+
+@router.post("/profile/save", response_class=HTMLResponse)
+async def profile_save(
+    request: Request,
+    db: Session = Depends(get_db),
+    profile_json: str = Form(...),
+):
+    try:
+        parsed = json.loads(profile_json)
+    except json.JSONDecodeError as exc:
+        return _profile_context(request, db, errors=[f"JSON is invalid: {exc}"])
+    if not isinstance(parsed, dict):
+        return _profile_context(request, db, errors=["Profile JSON must be an object."])
+    _profile, errors = save_profile_data(db, parsed)
+    if errors:
+        message = "Profile saved with schema warnings."
+        return _profile_context(request, db, message=message, errors=errors)
+    return RedirectResponse(url="/profile?msg=Profile saved.", status_code=303)
+
+
+@router.get("/profile/cv.pdf")
+def profile_pdf(db: Session = Depends(get_db)):
+    profile = get_or_create_profile(db)
+    pdf = compose_cv_pdf(profile.data or empty_profile())
+    filename = (normalize_profile_dict(profile.data).get("name") or "cv").replace(" ", "_")
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}.pdf"'},
+    )
+
+
+@router.get("/jobs", response_class=HTMLResponse)
+def jobs_page(request: Request, db: Session = Depends(get_db), status: str | None = None):
+    return _jobs_context(request, db, status=status or None)
+
+
+@router.post("/jobs/fetch", response_class=HTMLResponse)
+def jobs_fetch(
+    request: Request,
+    db: Session = Depends(get_db),
+    query: str = Form(""),
+    location: str = Form(""),
+):
+    try:
+        created = ingest_vacancies(db, query=query, location=location)
+        message = f"Fetched BA stub vacancies. {created} new job(s) stored."
+    except NotImplementedError as exc:
+        message = str(exc)
+    if request.headers.get("HX-Request"):
+        return _jobs_context(request, db, message=message)
+    return RedirectResponse(url="/jobs", status_code=303)
+
+
+@router.post("/jobs/{job_id}/keep", response_class=HTMLResponse)
+def jobs_keep(request: Request, job_id: int, db: Session = Depends(get_db)):
+    set_application_status(db, job_id, "packet_ready")
+    return _jobs_context(request, db, message="Kept job and marked packet ready.")
+
+
+@router.post("/jobs/{job_id}/skip", response_class=HTMLResponse)
+def jobs_skip(request: Request, job_id: int, db: Session = Depends(get_db)):
+    set_application_status(db, job_id, "skipped")
+    return _jobs_context(request, db, message="Skipped job.")
+
+
+@router.post("/jobs/{job_id}/status", response_class=HTMLResponse)
+def jobs_status(
+    request: Request,
+    job_id: int,
+    db: Session = Depends(get_db),
+    status: str = Form(...),
+):
+    try:
+        set_application_status(db, job_id, status)
+        message = f"Status updated to {status}."
+    except ValueError as exc:
+        message = str(exc)
+    return _jobs_context(request, db, message=message)
