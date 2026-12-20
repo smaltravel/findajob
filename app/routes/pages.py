@@ -169,7 +169,7 @@ def _finish_cv_ingest(request: Request, db: Session, upload_path: Path, original
             ],
         )
     if errors:
-        return _profile_context(request, db, message=note, errors=errors)
+        return _profile_context(request, db, errors=errors)
     return RedirectResponse(url=f"/profile?msg={quote(note)}", status_code=303)
 
 
