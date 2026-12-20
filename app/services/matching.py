@@ -4,7 +4,7 @@ from typing import Any
 
 from app.cv_schema import normalize_profile_dict
 from app.models import Job
-from app.services.openrouter import OpenRouterError, complete_json
+from app.services.llm import LlmError, complete_json
 from app.config import settings
 
 
@@ -78,5 +78,5 @@ def maybe_llm_match(profile_data: dict[str, Any], job: Job) -> tuple[float, str]
         score = float(parsed.get("score", local_score))
         notes = str(parsed.get("notes") or local_notes)
         return max(0.0, min(100.0, score)), notes
-    except (OpenRouterError, TypeError, ValueError):
+    except (LlmError, TypeError, ValueError):
         return local_score, local_notes

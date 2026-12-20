@@ -4,7 +4,7 @@ Welcome to the Findajob project! An AI-powered job search assistant that helps y
 
 ## Local MVP (recommended)
 
-This is the local-first path: one user, one Mac, Python venv, FastAPI, SQLite, HTMX/Jinja, and OpenRouter when you have a key. Docker, Celery, Postgres, and the old frontend remain in the repo for the earlier stack; they are not required to run this slice.
+This is the local-first path: one user, one Mac, Python venv, FastAPI, SQLite, HTMX/Jinja, and Google AI Studio or OpenRouter when you have a key. Docker, Celery, Postgres, and the old frontend remain in the repo for the earlier stack; they are not required to run this slice.
 
 ### Create a venv and install
 
@@ -18,7 +18,13 @@ pip install -r requirements-local.txt
 cp .env.example .env
 ```
 
-Edit `.env` and set `OPENROUTER_API_KEY` if you want automatic CV normalization, CV coach analysis, and optional LLM match notes. `OPENROUTER_MODEL` defaults to `google/gemma-4-26b-a4b-it:free` when unset; a value in `.env` wins. Without a key the app still runs: CV text is saved, you edit the profile blocks yourself, the coach uses a local fallback, and matching uses local metrics only.
+Edit `.env` if you want automatic CV normalization, CV coach analysis, and optional LLM match notes.
+
+- Set `GOOGLE_API_KEY` (or `GEMINI_API_KEY`) to use Google AI Studio. `GOOGLE_MODEL` defaults to `gemini-3.5-flash-lite`. You can also set Gemma ids such as `gemma-4-26b-a4b-it` or another Gemini model such as `gemini-helium`.
+- Set `OPENROUTER_API_KEY` to use OpenRouter. `OPENROUTER_MODEL` defaults to `google/gemma-4-26b-a4b-it:free` when unset; a value in `.env` wins.
+- If a Google key is set, AI Studio is used for normalize, coach, and scoring. Otherwise OpenRouter is used. Set `LLM_PROVIDER=google` or `LLM_PROVIDER=openrouter` to force one provider.
+
+Without a key the app still runs: CV text is saved, you edit the profile blocks yourself, the coach uses a local fallback, and matching uses local metrics only. Failed LLM calls show the provider HTTP status and message.
 
 ### Run locally
 
@@ -29,8 +35,8 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 
 Open <http://127.0.0.1:8000>.
 
-- **Profile**: upload a PDF or DOCX, edit profile blocks that map to `schemas/cv-schema.json` (pencil to edit, check to save), download a PDF composed from that JSON. Total experience is computed from experience dates. If upload or OpenRouter normalize fails, the error is shown and **Upload and extract** can reuse the last saved CV when no new file is chosen.
-- **Coach**: guided Q&A (one predefined question at a time) to improve work-experience wording and suggest education for missing target-role skills. Apply writes the profile JSON immediately; you can still edit any block afterward. Uses OpenRouter when `OPENROUTER_API_KEY` is set, otherwise a deterministic local fallback. If `OPENROUTER_MODEL` is unset, the default is `google/gemma-4-26b-a4b-it:free`.
+- **Profile**: upload a PDF or DOCX, edit profile blocks that map to `schemas/cv-schema.json` (pencil to edit, check to save), download a PDF composed from that JSON. Total experience is computed from experience dates. If upload or LLM normalize fails, the error is shown and **Upload and extract** can reuse the last saved CV when no new file is chosen.
+- **Coach**: guided Q&A (one predefined question at a time) to improve work-experience wording and suggest education for missing target-role skills. Apply writes the profile JSON immediately; you can still edit any block afterward. Uses Google AI Studio or OpenRouter when a matching key is set, otherwise a deterministic local fallback.
 - **Shortlist**: fetch BA fixture vacancies, keep (`packet_ready`) or skip, then update tracker status (`new`, `skipped`, `packet_ready`, `applied`, `reject`, `invite`, `ghost`).
 - Runtime files live in gitignored `data/` (`findajob.db`, `profile.json`, uploads).
 
@@ -39,7 +45,7 @@ The live Agentur für Arbeit Jobbörse client is not wired yet (`BA_FETCH_MODE=f
 ### Share with a friend
 
 1. Push this repo (or send a clone) **without** `.env` or `data/`.
-2. Your friend creates their own `.venv`, copies `.env.example` to `.env`, and adds their own OpenRouter key.
+2. Your friend creates their own `.venv`, copies `.env.example` to `.env`, and adds their own Google AI Studio or OpenRouter key.
 3. They run the same `uvicorn` command. Each machine keeps its own SQLite profile and tracker.
 
 Do not commit `.venv`, `.env`, or `data/`.
@@ -50,7 +56,7 @@ Do not commit `.venv`, `.env`, or `data/`.
 findajob/
 ├── app/                     # Local MVP: FastAPI + Jinja/HTMX + SQLite
 ├── requirements-local.txt   # Slim deps for the local path
-├── .env.example             # OPENROUTER_API_KEY and local settings
+├── .env.example             # LLM provider keys and local settings
 ├── backend/                 # Earlier FastAPI backend with job processing and AI analysis
 │   ├── app/                # Main application code
 │   │   ├── core/          # Core functionality (LLM integration, spiders)

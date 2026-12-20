@@ -12,7 +12,7 @@
     Profile: <b>{{ data.name or "unnamed" }}</b>
     · {{ data.experience|length }} experience
     · {{ data.education|length }} education
-    · OpenRouter {% if llm_enabled %}on ({{ model_name }}){% else %}off — local coach{% endif %}
+    · {{ llm_provider_label }} {% if llm_enabled %}on ({{ model_name }}){% else %}off — local coach{% endif %}
   </p>
 
   {% if transcript %}

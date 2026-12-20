@@ -102,7 +102,7 @@ def ingest_cv_file(db: Session, upload_path: Path, original_name: str) -> tuple[
 
     existing = normalize_profile_dict(profile.data)
     has_existing = bool(existing.get("name") or existing.get("skills") or existing.get("experience"))
-    note = "Saved extracted text. Add OPENROUTER_API_KEY to normalize automatically."
+    note = "Saved extracted text. Add GOOGLE_API_KEY or OPENROUTER_API_KEY to normalize automatically."
     errors: list[str] = []
     used_llm = 0
     data = existing if has_existing else empty_profile()
@@ -112,15 +112,18 @@ def ingest_cv_file(db: Session, upload_path: Path, original_name: str) -> tuple[
         if normalized:
             data = normalized
             used_llm = 1
-            note = "CV normalized with OpenRouter. Review and edit the profile blocks below."
+            note = (
+                f"CV normalized with {settings.llm_provider_label}. "
+                "Review and edit the profile blocks below."
+            )
         else:
-            errors.append(error or "OpenRouter normalize failed.")
+            errors.append(error or "LLM normalize failed.")
             if has_existing:
                 note = "Saved extracted text and kept the current profile."
             else:
                 note = "Saved extracted text and an empty profile."
     elif has_existing:
-        note = "Saved extracted text. OpenRouter key is missing, so the current profile was kept for you to edit."
+        note = "Saved extracted text. No LLM API key is set, so the current profile was kept for you to edit."
     profile.data = data
     profile.normalized_with_llm = used_llm
     db.commit()

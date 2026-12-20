@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from app.cv_schema import load_cv_schema, normalize_profile_dict
-from app.services.openrouter import OpenRouterError, complete_json
+from app.services.llm import LlmError, complete_json
 
 SYSTEM_PROMPT = """You normalize CVs into a structured JSON profile.
 Use only facts present in the CV text. Do not invent employers, dates, or skills.
@@ -29,5 +29,5 @@ def normalize_cv_text(raw_text: str) -> dict[str, Any]:
 def try_normalize_cv_text(raw_text: str) -> tuple[dict[str, Any] | None, str]:
     try:
         return normalize_cv_text(raw_text), ""
-    except OpenRouterError as exc:
+    except LlmError as exc:
         return None, str(exc)

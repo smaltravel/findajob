@@ -10,7 +10,7 @@ from sqlalchemy.orm.attributes import flag_modified
 from app.config import settings
 from app.cv_schema import EDUCATION_DEGREES, normalize_profile_dict
 from app.models import CoachSession
-from app.services.openrouter import OpenRouterError, complete_json
+from app.services.llm import LlmError, complete_json
 from app.services.profile import get_or_create_profile, save_profile_data
 
 QUESTIONS = (
@@ -403,18 +403,21 @@ def analyze_session(db: Session) -> CoachSession:
     if settings.llm_enabled:
         try:
             already, suggestions = _llm_analysis(profile, raw_text, answers)
-            engine = "openrouter"
+            engine = settings.resolved_llm_provider
             if not suggestions:
                 local_already, local_suggestions = _local_analysis(profile, raw_text, answers)
                 already = already or local_already
                 suggestions = local_suggestions
-                note = "OpenRouter returned no usable suggestions, so the local coach filled in."
-        except OpenRouterError:
+                note = (
+                    f"{settings.llm_provider_label} returned no usable suggestions, "
+                    "so the local coach filled in."
+                )
+        except LlmError:
             already, suggestions = _local_analysis(profile, raw_text, answers)
-            note = "OpenRouter coach failed. Used the local fallback."
+            note = f"{settings.llm_provider_label} coach failed. Used the local fallback."
     else:
         already, suggestions = _local_analysis(profile, raw_text, answers)
-        note = "OPENROUTER_API_KEY is missing, so the local coach was used."
+        note = "No LLM API key is set, so the local coach was used."
 
     session.status = "review"
     session.already_correct = already
