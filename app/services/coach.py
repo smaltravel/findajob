@@ -15,7 +15,7 @@ from app.models import CoachSession
 from app.services.llm import LlmError, complete_json
 from app.services.profile import get_or_create_profile, save_profile_data
 
-QUESTION_TOTAL = 2
+QUESTION_TOTAL = 4
 ALLOWED_ACTIONS = {
     "update_experience",
     "add_experience",
@@ -23,6 +23,8 @@ ALLOWED_ACTIONS = {
     "add_education",
     "add_skills",
     "update_summary",
+    "set_bio",
+    "update_location",
 }
 SLUG_RE = re.compile(r"[^a-z0-9]+")
 
@@ -380,6 +382,7 @@ def _local_review(
                     "payload": {"skills": missing},
                 }
             )
+    suggestions.extend(_bio_suggestions(profile, directions, _local_bios(profile, directions, str(profile.get("cv_language") or "both"))))
     return already, suggestions
 
 
@@ -400,7 +403,7 @@ def _llm_review(
             "Each suggestion needs id, topic (experience|summary|skills|education), title, detail, action, payload. "
             "Allowed actions: update_experience {index, fields}, add_experience {entry}, "
             "update_education {index, fields}, add_education {entry}, add_skills {skills}, "
-            "update_summary {summary}."
+            "update_summary {summary}, set_bio {key, text}."
         ),
         user_prompt=(
             f"Search directions:\n{json.dumps(directions, ensure_ascii=False)}\n\n"
@@ -417,6 +420,139 @@ def _llm_review(
     if not suggestions:
         raise LlmError("Coach returned no usable achievement suggestions.")
     return [str(item) for item in already if str(item).strip()], suggestions
+
+
+def _location_label(profile: dict[str, Any]) -> str:
+    location = profile.get("location") or {}
+    bits = [str(location.get("city") or "").strip(), str(location.get("country") or "").strip()]
+    place = ", ".join(bit for bit in bits if bit) or "the stored location"
+    work = str(location.get("location_type") or "any")
+    return f"{place} ({work})"
+
+
+def _local_bios(profile: dict[str, Any], directions: list[str], language: str) -> dict[str, str]:
+    summary = str(profile.get("summary") or profile.get("bios", {}).get("default") or "").strip()
+    skills = ", ".join((profile.get("skills") or [])[:8])
+    titles = ", ".join(
+        _unique_texts([item.get("position") for item in profile.get("experience") or []])[:4]
+    )
+    place = _location_label(profile)
+    direction_text = ", ".join(directions) or "the chosen search directions"
+    lang = language if language in {"german", "english", "both"} else "both"
+    if lang == "german":
+        default = (
+            f"{summary + ' ' if summary else ''}"
+            f"Profil für {direction_text}. Aktuelle Stationen: {titles or 'siehe Erfahrung'}. "
+            f"Kenntnisse: {skills or 'siehe Fähigkeiten'}. Standort: {place}."
+        ).strip()
+    else:
+        default = (
+            f"{summary + ' ' if summary else ''}"
+            f"Profile prepared for {direction_text}. Recent roles: {titles or 'see experience'}. "
+            f"Tools: {skills or 'see skills'}. Location: {place}."
+        ).strip()
+    bios = {"default": default}
+    for direction in directions:
+        if lang == "german":
+            text = (
+                f"{summary + ' ' if summary else ''}"
+                f"Ausgerichtet auf {direction}. Erfahrung aus {titles or 'den bisherigen Rollen'}; "
+                f"relevante Kenntnisse: {skills or 'siehe Fähigkeiten'}. Standort: {place}."
+            ).strip()
+        else:
+            text = (
+                f"{summary + ' ' if summary else ''}"
+                f"Targeting {direction} roles. Background: {titles or 'the listed experience'}. "
+                f"Relevant tools: {skills or 'see skills'}. Location: {place}."
+            ).strip()
+        bios[direction] = text
+    return bios
+
+
+def _llm_bios(
+    profile: dict[str, Any],
+    raw_text: str,
+    directions: list[str],
+    language: str,
+) -> dict[str, str]:
+    parsed = complete_json(
+        system_prompt=(
+            "You are a CV coach. Draft invitation-ready About/bio texts for the candidate. "
+            "Return JSON with key bios: an object keyed by 'default' plus each search direction string. "
+            "Use only facts from the profile JSON or CV text. Do not invent employers, metrics, or tools. "
+            "Write in the requested language: german, english, or both (both means English that still fits a bilingual market). "
+            "Each bio should be 3 to 6 sentences, role-fit, and mention location only as already stored. "
+            "Keep a default bio that covers all directions, and one tighter bio per direction."
+        ),
+        user_prompt=(
+            f"CV language: {language}\n\n"
+            f"Search directions:\n{json.dumps(directions, ensure_ascii=False)}\n\n"
+            f"Profile JSON:\n{json.dumps(profile, ensure_ascii=False)}\n\n"
+            f"Extracted CV text:\n{(raw_text or '')[:12000] or '(none)'}"
+        ),
+        temperature=0.2,
+    )
+    raw_bios = parsed.get("bios") if isinstance(parsed.get("bios"), dict) else {}
+    if not raw_bios and isinstance(parsed.get("items"), list):
+        for item in parsed["items"]:
+            if isinstance(item, dict) and item.get("key"):
+                raw_bios[str(item.get("key"))] = str(item.get("text") or "")
+    bios: dict[str, str] = {}
+    default = str(raw_bios.get("default") or "").strip()
+    if default:
+        bios["default"] = default
+    for direction in directions:
+        text = str(raw_bios.get(direction) or "").strip()
+        if text:
+            bios[direction] = text
+    if "default" not in bios or any(direction not in bios for direction in directions):
+        fallback = _local_bios(profile, directions, language)
+        bios.setdefault("default", fallback["default"])
+        for direction in directions:
+            bios.setdefault(direction, fallback[direction])
+    return bios
+
+
+def _bio_suggestions(
+    profile: dict[str, Any],
+    directions: list[str],
+    bios: dict[str, str],
+) -> list[dict[str, Any]]:
+    suggestions: list[dict[str, Any]] = []
+    existing = profile.get("bios") or {}
+    keys = ["default"] + list(directions)
+    for key in keys:
+        text = str(bios.get(key) or "").strip()
+        if not text:
+            continue
+        current = str(existing.get(key) or (profile.get("summary") if key == "default" else "") or "").strip()
+        if current == text:
+            continue
+        title = "Default About for all directions" if key == "default" else f"About for {key}"
+        suggestions.append(
+            {
+                "id": f"bio-{_slug(key, 'default')}",
+                "topic": "bio",
+                "title": title,
+                "detail": text,
+                "applied": False,
+                "action": "set_bio",
+                "payload": {"key": key, "text": text},
+            }
+        )
+    return suggestions
+
+
+def _draft_bios(
+    profile: dict[str, Any],
+    raw_text: str,
+    directions: list[str],
+    language: str,
+) -> tuple[dict[str, str], str, str]:
+    return _llm_or_local(
+        lambda: _llm_bios(profile, raw_text, directions, language),
+        lambda: _local_bios(profile, directions, language),
+    )
 
 
 def start_session(db: Session) -> CoachSession:
@@ -460,6 +596,34 @@ def current_question(session: CoachSession) -> dict[str, Any] | None:
             ),
             "choices": answers.get("offered_problems") or [],
         }
+    if session.step == 2:
+        return {
+            "id": "cv_language",
+            "topic": "invitation language",
+            "prompt": "Which language should invitation CVs and bios use?",
+            "help": (
+                "Spoken languages are already on the profile. Recruiters and ATS filters still drop applications "
+                "written in the wrong language for the target market."
+            ),
+            "choices": [
+                {"id": "german", "label": "German", "detail": "Write bios and CV versions in German."},
+                {"id": "english", "label": "English", "detail": "Write bios and CV versions in English."},
+                {"id": "both", "label": "German and English", "detail": "Match the language of each posting."},
+            ],
+            "selected": answers.get("cv_language") or answers.get("offered_cv_language") or "both",
+        }
+    if session.step == 3:
+        location = answers.get("current_location") or {}
+        return {
+            "id": "location",
+            "topic": "location and work mode",
+            "prompt": "Where should these roles be based, and which work mode fits?",
+            "help": (
+                "Invitation rate drops when city, country, or remote/hybrid preference does not match the search directions. "
+                "Confirm the location recruiters should see."
+            ),
+            "location": location,
+        }
     return None
 
 
@@ -484,6 +648,23 @@ def answered_transcript(session: CoachSession) -> list[dict[str, str]]:
             {
                 "prompt": "Which CV problems should we fix first?",
                 "answer": "; ".join(labels),
+            }
+        )
+    language = str(answers.get("cv_language") or "").strip()
+    if answers.get("cv_language_confirmed") and language:
+        labels = {"german": "German", "english": "English", "both": "German and English"}
+        rows.append(
+            {
+                "prompt": "Which language should invitation CVs and bios use?",
+                "answer": labels.get(language, language),
+            }
+        )
+    location_answer = str(answers.get("location_answer") or "").strip()
+    if location_answer:
+        rows.append(
+            {
+                "prompt": "Where should these roles be based, and which work mode fits?",
+                "answer": location_answer,
             }
         )
     return rows
@@ -534,25 +715,69 @@ def answer_question(db: Session, form: FormData) -> CoachSession:
         db.refresh(session)
         return session
 
-    offered_problems = answers.get("offered_problems") or []
-    problem_map = _choice_map(offered_problems)
-    selected_labels = [
-        problem_map[item]
-        for item in form.getlist("problem")
-        if str(item) in problem_map
-    ]
-    custom_problem = str(form.get("custom_problem") or "").strip()
-    chosen_problems = _unique_texts(selected_labels + ([custom_problem] if custom_problem else []))
-    if not chosen_problems:
-        raise ValueError("Choose at least one CV problem or describe your own.")
-    answers["selected_problems"] = selected_labels
-    answers["custom_problem"] = custom_problem
-    session.answers = answers
-    session.step = 2
-    flag_modified(session, "answers")
-    db.commit()
-    db.refresh(session)
-    return analyze_session(db)
+    if session.step == 1:
+        offered_problems = answers.get("offered_problems") or []
+        problem_map = _choice_map(offered_problems)
+        selected_labels = [
+            problem_map[item]
+            for item in form.getlist("problem")
+            if str(item) in problem_map
+        ]
+        custom_problem = str(form.get("custom_problem") or "").strip()
+        chosen_problems = _unique_texts(selected_labels + ([custom_problem] if custom_problem else []))
+        if not chosen_problems:
+            raise ValueError("Choose at least one CV problem or describe your own.")
+        answers["selected_problems"] = selected_labels
+        answers["custom_problem"] = custom_problem
+        answers["offered_cv_language"] = str(profile.get("cv_language") or "both")
+        session.answers = answers
+        session.step = 2
+        flag_modified(session, "answers")
+        db.commit()
+        db.refresh(session)
+        return session
+
+    if session.step == 2:
+        language = str(form.get("cv_language") or "").strip().lower()
+        if language not in {"german", "english", "both"}:
+            raise ValueError("Choose German, English, or both.")
+        profile["cv_language"] = language
+        save_profile_data(db, profile)
+        answers["cv_language"] = language
+        answers["cv_language_confirmed"] = True
+        answers["current_location"] = dict(profile.get("location") or {})
+        session.answers = answers
+        session.step = 3
+        flag_modified(session, "answers")
+        db.commit()
+        db.refresh(session)
+        return session
+
+    if session.step == 3:
+        city = str(form.get("city") or "").strip()
+        country = str(form.get("country") or "").strip()
+        location_type = str(form.get("location_type") or "any").strip().lower()
+        if location_type not in {"remote", "onsite", "hybrid", "any"}:
+            location_type = "any"
+        if not city and not country:
+            raise ValueError("Enter a city or country for the target roles.")
+        profile["location"] = {
+            "city": city,
+            "country": country,
+            "location_type": location_type,
+        }
+        save_profile_data(db, profile)
+        place = ", ".join(part for part in (city, country) if part)
+        answers["current_location"] = dict(profile["location"])
+        answers["location_answer"] = f"{place} · {location_type}"
+        session.answers = answers
+        session.step = 4
+        flag_modified(session, "answers")
+        db.commit()
+        db.refresh(session)
+        return analyze_session(db)
+
+    raise ValueError("No open question to answer.")
 
 
 def analyze_session(db: Session) -> CoachSession:
@@ -564,6 +789,7 @@ def analyze_session(db: Session) -> CoachSession:
     custom_problem = str(answers.get("custom_problem") or "").strip()
     if custom_problem:
         problems.append(custom_problem)
+    language = str(answers.get("cv_language") or profile.get("cv_language") or "both")
     already: list[str]
     suggestions: list[dict[str, Any]]
     engine = "local"
@@ -578,6 +804,19 @@ def analyze_session(db: Session) -> CoachSession:
     else:
         already, suggestions = _local_review(profile, raw_text, directions, problems)
         note = "No LLM API key is set, so the local coach was used."
+
+    bios, bio_engine, bio_note = _draft_bios(profile, raw_text, directions, language)
+    if bio_engine == "local" and engine != "local":
+        engine = "local"
+    if bio_note and not note:
+        note = bio_note
+    existing_ids = {item.get("id") for item in suggestions}
+    for suggestion in _bio_suggestions(profile, directions, bios):
+        if suggestion["id"] not in existing_ids:
+            suggestions.append(suggestion)
+    if language:
+        already.append(f"Invitation language: {language}.")
+    already.append("Location for invitations: " + _location_label(profile) + ".")
 
     session.status = "review"
     session.already_correct = already
@@ -623,7 +862,23 @@ def _apply_action(profile: dict[str, Any], suggestion: dict[str, Any]) -> dict[s
                 existing.add(text.lower())
         updated["skills"] = skills
     elif action == "update_summary":
-        updated["summary"] = str(payload.get("summary") or updated.get("summary") or "")
+        summary = str(payload.get("summary") or updated.get("summary") or "")
+        updated["summary"] = summary
+        bios = dict(updated.get("bios") or {})
+        bios["default"] = summary
+        updated["bios"] = bios
+    elif action == "set_bio":
+        key = str(payload.get("key") or "default").strip() or "default"
+        text = str(payload.get("text") or "").strip()
+        bios = dict(updated.get("bios") or {})
+        bios[key] = text
+        updated["bios"] = bios
+        if key == "default":
+            updated["summary"] = text
+    elif action == "update_location" and isinstance(payload.get("location"), dict):
+        location = dict(updated.get("location") or {})
+        location.update(payload["location"])
+        updated["location"] = location
     return normalize_profile_dict(updated)
 
 

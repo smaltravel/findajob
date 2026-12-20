@@ -43,7 +43,28 @@
         </label>
         <p class="muted">Total experience is calculated from the Experience block: {{ data.total_experience_months }} months.</p>
       {% elif block_name == "summary" %}
-        <label>About <textarea class="short" name="summary">{{ data.summary }}</textarea></label>
+        <label>Default About <textarea class="short" name="summary">{{ data.bios.default or data.summary }}</textarea></label>
+        {% for direction in data.search_directions %}
+          <label>{{ direction }}
+            <input type="hidden" name="bio_key" value="{{ direction }}">
+            <textarea class="short" name="bio_text">{{ data.bios.get(direction, "") }}</textarea>
+          </label>
+        {% endfor %}
+        {% for key, text in data.bios.items() %}
+          {% if key != "default" and key not in data.search_directions %}
+            <label>{{ key }}
+              <input type="hidden" name="bio_key" value="{{ key }}">
+              <textarea class="short" name="bio_text">{{ text }}</textarea>
+            </label>
+          {% endif %}
+        {% endfor %}
+        <label>CV language
+          <select name="cv_language">
+            <option value="german" {% if data.cv_language == "german" %}selected{% endif %}>German</option>
+            <option value="english" {% if data.cv_language == "english" %}selected{% endif %}>English</option>
+            <option value="both" {% if data.cv_language == "both" or not data.cv_language %}selected{% endif %}>German and English</option>
+          </select>
+        </label>
       {% elif block_name == "directions" %}
         <div id="direction-rows" class="stack">
           {% for direction in data.search_directions %}
@@ -256,7 +277,23 @@
         <div><dt>Total experience</dt><dd>{{ data.total_experience_months }} months</dd></div>
       </dl>
     {% elif block_name == "summary" %}
-      <p>{{ data.summary or "—" }}</p>
+      <p><b>Default</b></p>
+      <p>{{ data.bios.default or data.summary or "—" }}</p>
+      {% for direction in data.search_directions %}
+        <div class="nested">
+          <b>{{ direction }}</b>
+          <p>{{ data.bios.get(direction) or "No direction bio yet." }}</p>
+        </div>
+      {% endfor %}
+      {% for key, text in data.bios.items() %}
+        {% if key != "default" and key not in data.search_directions %}
+          <div class="nested">
+            <b>{{ key }}</b>
+            <p>{{ text or "—" }}</p>
+          </div>
+        {% endif %}
+      {% endfor %}
+      {% if data.cv_language %}<p class="muted">CV language: {{ data.cv_language }}</p>{% endif %}
     {% elif block_name == "directions" %}
       {% if data.search_directions %}
         <p>{% for direction in data.search_directions %}<span class="pill">{{ direction }}</span> {% endfor %}</p>
