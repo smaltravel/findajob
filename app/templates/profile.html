@@ -29,6 +29,12 @@
     {% include "partials/profile_block.html" %}
   {% endfor %}
 
+  <template id="direction-row-template">
+    <div class="row" data-row>
+      <input type="text" name="direction" value="">
+      <button type="button" class="icon-btn ghost" data-remove-row title="Remove" aria-label="Remove direction">×</button>
+    </div>
+  </template>
   <template id="skill-row-template">
     <div class="row" data-row>
       <input type="text" name="skill" value="">

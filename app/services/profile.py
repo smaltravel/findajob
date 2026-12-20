@@ -111,6 +111,8 @@ def ingest_cv_file(db: Session, upload_path: Path, original_name: str) -> tuple[
         normalized, error = try_normalize_cv_text(raw_text)
         if normalized:
             data = normalized
+            if existing.get("search_directions") and not data.get("search_directions"):
+                data["search_directions"] = list(existing.get("search_directions") or [])
             used_llm = 1
             note = (
                 f"CV normalized with {settings.llm_provider_label}. "

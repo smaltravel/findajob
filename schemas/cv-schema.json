@@ -188,6 +188,12 @@
       "description": "Short professional summary",
       "title": "About",
       "type": "string"
+    },
+    "search_directions": {
+      "description": "Target job-search directions used to compose one CV version per direction",
+      "items": { "type": "string" },
+      "title": "Search Directions",
+      "type": "array"
     }
   },
   "required": [

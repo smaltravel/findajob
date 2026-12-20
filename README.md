@@ -36,7 +36,7 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 Open <http://127.0.0.1:8000>.
 
 - **Profile**: upload a PDF or DOCX, edit profile blocks that map to `schemas/cv-schema.json` (pencil to edit, check to save), download a PDF composed from that JSON. Total experience is computed from experience dates. If upload or LLM normalize fails, the error is shown and **Upload and extract** can reuse the last saved CV when no new file is chosen.
-- **Coach**: guided Q&A (one predefined question at a time) to improve work-experience wording and suggest education for missing target-role skills. Apply writes the profile JSON immediately; you can still edit any block afterward. Uses Google AI Studio or OpenRouter when a matching key is set, otherwise a deterministic local fallback.
+- **Coach**: analyzes the current profile JSON first, plus extracted CV text when present. Question 1 proposes 3–5 search directions from the profile; you can multi-select and add your own. Chosen directions are stored on the profile JSON as `search_directions`. Question 2 guesses 1–3 CV problems, with multi-select and a free-form field, knowing later CVs will be composed once per direction. The coach then suggests ATS-oriented achievement rewrites for a wide profile that can feed those direction-specific CVs. Apply writes the profile JSON immediately; you can still edit any block afterward. Uses Google AI Studio or OpenRouter when a matching key is set, otherwise a deterministic local fallback.
 - **Shortlist**: fetch BA fixture vacancies, keep (`packet_ready`) or skip, then update tracker status (`new`, `skipped`, `packet_ready`, `applied`, `reject`, `invite`, `ghost`).
 - Runtime files live in gitignored `data/` (`findajob.db`, `profile.json`, uploads).
 

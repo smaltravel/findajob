@@ -18,6 +18,7 @@ from app.cv_schema import (
 PROFILE_BLOCKS = (
     "contact",
     "summary",
+    "directions",
     "skills",
     "experience",
     "education",
@@ -28,6 +29,7 @@ PROFILE_BLOCKS = (
 BLOCK_TITLES = {
     "contact": "Main info",
     "summary": "About",
+    "directions": "Search directions",
     "skills": "Skills",
     "experience": "Experience",
     "education": "Education",
@@ -76,6 +78,12 @@ def parse_block_form(block: str, form: FormData) -> dict[str, Any]:
         }
     if block == "summary":
         return {"summary": _text(form, "summary")}
+    if block == "directions":
+        return {
+            "search_directions": [
+                item.strip() for item in form.getlist("direction") if str(item).strip()
+            ]
+        }
     if block == "skills":
         return {"skills": [item.strip() for item in form.getlist("skill") if str(item).strip()]}
     if block == "industries":

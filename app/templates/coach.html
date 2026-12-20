@@ -2,6 +2,9 @@
 {% block title %}Findajob · Coach{% endblock %}
 {% block content %}
   <h1>CV coach</h1>
-  <p class="muted">A short guided chat, one question at a time. The coach reviews your profile JSON and extracted CV text, then suggests changes you can apply immediately. Pencil/save on Profile still works afterward.</p>
+  <p class="muted">The coach analyzes your current profile JSON first, plus extracted CV text when present. It proposes search directions, guesses CV problems, then suggests ATS achievement rewrites you can apply immediately. Pencil/save on Profile still works afterward.</p>
   {% include "partials/coach_board.html" %}
+{% endblock %}
+{% block scripts %}
+  <script src="/static/coach.js"></script>
 {% endblock %}

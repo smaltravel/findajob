@@ -14,12 +14,12 @@ from app.db import get_db
 from app.models import APPLICATION_STATUSES
 from app.profile_blocks import PROFILE_BLOCKS, block_context, parse_block_form
 from app.services.coach import (
-    QUESTIONS,
+    QUESTION_TOTAL,
     answer_question,
     answered_transcript,
     apply_suggestion,
+    current_question,
     get_or_create_session,
-    question_by_step,
     reset_session,
     start_session,
 )
@@ -105,8 +105,8 @@ def _coach_context(
         template,
         {
             "session": session,
-            "question": question_by_step(session.step),
-            "question_total": len(QUESTIONS),
+            "question": current_question(session),
+            "question_total": QUESTION_TOTAL,
             "transcript": answered_transcript(session),
             "data": normalize_profile_dict(profile.data),
             "llm_enabled": settings.llm_enabled,
@@ -256,9 +256,10 @@ def coach_start(request: Request, db: Session = Depends(get_db)):
 
 
 @router.post("/coach/answer", response_class=HTMLResponse)
-def coach_answer(request: Request, db: Session = Depends(get_db), choice: str = Form("")):
+async def coach_answer(request: Request, db: Session = Depends(get_db)):
+    form = await request.form()
     try:
-        session = answer_question(db, choice)
+        session = answer_question(db, form)
     except ValueError as exc:
         if request.headers.get("HX-Request"):
             return _coach_context(request, db, errors=[str(exc)])

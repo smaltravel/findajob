@@ -44,6 +44,21 @@
         <p class="muted">Total experience is calculated from the Experience block: {{ data.total_experience_months }} months.</p>
       {% elif block_name == "summary" %}
         <label>About <textarea class="short" name="summary">{{ data.summary }}</textarea></label>
+      {% elif block_name == "directions" %}
+        <div id="direction-rows" class="stack">
+          {% for direction in data.search_directions %}
+            <div class="row" data-row>
+              <input type="text" name="direction" value="{{ direction }}">
+              <button type="button" class="icon-btn ghost" data-remove-row title="Remove" aria-label="Remove direction">×</button>
+            </div>
+          {% else %}
+            <div class="row" data-row>
+              <input type="text" name="direction" value="">
+              <button type="button" class="icon-btn ghost" data-remove-row title="Remove" aria-label="Remove direction">×</button>
+            </div>
+          {% endfor %}
+        </div>
+        <button type="button" class="secondary" data-add-row="#direction-rows" data-template="#direction-row-template">Add direction</button>
       {% elif block_name == "skills" %}
         <div id="skills-rows" class="stack">
           {% for skill in data.skills %}
@@ -242,6 +257,10 @@
       </dl>
     {% elif block_name == "summary" %}
       <p>{{ data.summary or "—" }}</p>
+    {% elif block_name == "directions" %}
+      {% if data.search_directions %}
+        <p>{% for direction in data.search_directions %}<span class="pill">{{ direction }}</span> {% endfor %}</p>
+      {% else %}<p class="muted">No search directions yet. Use Coach to choose them.</p>{% endif %}
     {% elif block_name == "skills" %}
       {% if data.skills %}
         <p>{% for skill in data.skills %}<span class="pill">{{ skill }}</span> {% endfor %}</p>

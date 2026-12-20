@@ -1,84 +1,21 @@
 from __future__ import annotations
 
 import json
+import re
 from copy import deepcopy
 from typing import Any
 
 from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
+from starlette.datastructures import FormData
 
 from app.config import settings
-from app.cv_schema import EDUCATION_DEGREES, normalize_profile_dict
+from app.cv_schema import normalize_profile_dict
 from app.models import CoachSession
 from app.services.llm import LlmError, complete_json
 from app.services.profile import get_or_create_profile, save_profile_data
 
-QUESTIONS = (
-    {
-        "id": "target_roles",
-        "topic": "experience",
-        "prompt": "Which roles should the coach treat as your typical targets?",
-        "choices": (
-            ("backend_python", "Backend / Python"),
-            ("fullstack", "Full-stack"),
-            ("data", "Data analyst"),
-            ("product", "Product / coordination"),
-            ("keep_profile", "Stay close to my current titles"),
-        ),
-    },
-    {
-        "id": "experience_focus",
-        "topic": "experience",
-        "prompt": "Which work-experience story should we improve first?",
-        "choices": (
-            ("latest", "Most recent role"),
-            ("all", "Every role"),
-            ("weakest", "The shortest or vaguest description"),
-        ),
-    },
-    {
-        "id": "experience_signal",
-        "topic": "experience",
-        "prompt": "What should a stronger role description make obvious?",
-        "choices": (
-            ("impact", "Impact and outcomes"),
-            ("stack", "Tools and stack"),
-            ("scope", "Scope and ownership"),
-            ("all", "Impact, tools, and scope"),
-        ),
-    },
-    {
-        "id": "education_format",
-        "topic": "education",
-        "prompt": "What kind of education suggestions are you open to?",
-        "choices": (
-            ("course", "Short courses"),
-            ("certificate", "Certificates"),
-            ("degree", "Degrees"),
-            ("any", "Courses, certificates, or degrees"),
-        ),
-    },
-    {
-        "id": "education_time",
-        "topic": "education",
-        "prompt": "How much time can you give a new course or certificate?",
-        "choices": (
-            ("evenings", "Evenings only"),
-            ("weeks", "A few weeks"),
-            ("months", "Several months"),
-            ("open", "No hard limit"),
-        ),
-    },
-)
-
-ROLE_SKILLS = {
-    "backend_python": ("Python", "FastAPI", "SQL", "Git", "Docker", "REST APIs", "Testing"),
-    "fullstack": ("Python", "JavaScript", "HTML", "SQL", "Git", "REST APIs", "CSS"),
-    "data": ("Python", "SQL", "Pandas", "Statistics", "Dashboards", "Git"),
-    "product": ("Communication", "Roadmaps", "SQL", "Stakeholder management", "Analytics"),
-    "keep_profile": (),
-}
-
+QUESTION_TOTAL = 2
 ALLOWED_ACTIONS = {
     "update_experience",
     "add_experience",
@@ -87,12 +24,28 @@ ALLOWED_ACTIONS = {
     "add_skills",
     "update_summary",
 }
+SLUG_RE = re.compile(r"[^a-z0-9]+")
 
 
-def question_by_step(step: int) -> dict[str, Any] | None:
-    if 0 <= step < len(QUESTIONS):
-        return QUESTIONS[step]
-    return None
+def _slug(text: str, fallback: str) -> str:
+    slug = SLUG_RE.sub("-", text.lower()).strip("-")
+    return slug or fallback
+
+
+def _unique_texts(values: list[Any]) -> list[str]:
+    seen: set[str] = set()
+    cleaned: list[str] = []
+    for value in values:
+        text = str(value or "").strip()
+        key = text.lower()
+        if text and key not in seen:
+            cleaned.append(text)
+            seen.add(key)
+    return cleaned
+
+
+def _split_csv(value: str) -> list[str]:
+    return _unique_texts([part.strip() for part in (value or "").split(",")])
 
 
 def get_or_create_session(db: Session) -> CoachSession:
@@ -131,205 +84,195 @@ def reset_session(db: Session) -> CoachSession:
     return session
 
 
-def start_session(db: Session) -> CoachSession:
-    session = reset_session(db)
-    session.status = "asking"
-    db.commit()
-    db.refresh(session)
-    return session
+def _profile_bundle(db: Session) -> tuple[dict[str, Any], str]:
+    profile_row = get_or_create_profile(db)
+    return normalize_profile_dict(profile_row.data), profile_row.raw_text or ""
 
 
-def answer_question(db: Session, choice: str) -> CoachSession:
-    session = get_or_create_session(db)
-    question = question_by_step(session.step)
-    if session.status != "asking" or not question:
-        return session
-    valid = {item[0] for item in question["choices"]}
-    if choice not in valid:
-        raise ValueError("Choose one of the listed answers.")
-    answers = dict(session.answers or {})
-    answers[question["id"]] = choice
-    session.answers = answers
-    session.step += 1
-    flag_modified(session, "answers")
-    db.commit()
-    db.refresh(session)
-    if session.step >= len(QUESTIONS):
-        return analyze_session(db)
-    return session
+def _llm_or_local(
+    llm_fn, local_fn
+) -> tuple[Any, str, str]:
+    if settings.llm_enabled:
+        try:
+            return llm_fn(), settings.resolved_llm_provider, ""
+        except LlmError as exc:
+            return local_fn(), "local", f"{settings.llm_provider_label} coach failed. Used the local fallback."
+    return local_fn(), "local", "No LLM API key is set, so the local coach was used."
 
 
-def _choice_label(question_id: str, value: str) -> str:
-    for question in QUESTIONS:
-        if question["id"] == question_id:
-            for key, label in question["choices"]:
-                if key == value:
-                    return label
-    return value
-
-
-def answered_transcript(session: CoachSession) -> list[dict[str, str]]:
-    rows = []
-    answers = session.answers or {}
-    for question in QUESTIONS:
-        value = answers.get(question["id"])
-        if not value:
-            break
-        rows.append(
-            {
-                "prompt": question["prompt"],
-                "answer": _choice_label(question["id"], str(value)),
-            }
-        )
-    return rows
-
-
-def _skill_set(profile: dict[str, Any]) -> set[str]:
-    return {skill.lower() for skill in profile.get("skills") or [] if skill}
-
-
-def _target_skills(profile: dict[str, Any], answers: dict[str, Any]) -> list[str]:
-    role = str(answers.get("target_roles") or "keep_profile")
-    skills = list(ROLE_SKILLS.get(role) or ())
-    if not skills:
-        titles = " ".join(
-            str(item.get("position") or "") for item in profile.get("experience") or []
-        ).lower()
-        if "data" in titles:
-            skills = list(ROLE_SKILLS["data"])
-        elif "full" in titles:
-            skills = list(ROLE_SKILLS["fullstack"])
-        else:
-            skills = list(ROLE_SKILLS["backend_python"])
-    return skills
-
-
-def _local_analysis(
-    profile: dict[str, Any], raw_text: str, answers: dict[str, Any]
-) -> tuple[list[str], list[dict[str, Any]]]:
-    already: list[str] = []
-    suggestions: list[dict[str, Any]] = []
-    if profile.get("name"):
-        already.append(f"Name is set to {profile['name']}.")
-    if profile.get("experience"):
-        count = len(profile["experience"])
-        noun = "entry" if count == 1 else "entries"
-        already.append(f"{count} experience {noun} already stored.")
-    if profile.get("education"):
-        already.append("Education history is present.")
-    if profile.get("languages"):
-        already.append("Languages are recorded with CEFR or native levels.")
-    if profile.get("skills"):
-        already.append("Skills list: " + ", ".join(profile["skills"]) + ".")
-
-    signal = str(answers.get("experience_signal") or "all")
-    focus = str(answers.get("experience_focus") or "latest")
-    experience = list(profile.get("experience") or [])
-    indexes = list(range(len(experience)))
-    if focus == "latest" and experience:
-        indexes = [0]
-    elif focus == "weakest" and experience:
-        indexes = [
-            min(
-                range(len(experience)),
-                key=lambda i: len(str(experience[i].get("description") or "")),
-            )
-        ]
-
-    skill_text = ", ".join(profile.get("skills") or []) or "the tools named in the CV"
-    for index in indexes:
-        item = experience[index]
-        description = str(item.get("description") or "").strip()
-        if len(description) >= 90 and signal != "all":
-            already.append(
-                f"{item.get('position') or 'Role'} at {item.get('company') or 'employer'} already has a usable description."
-            )
-            continue
-        extras = []
-        if signal in {"stack", "all"}:
-            extras.append(f"Used {skill_text}.")
-        if signal in {"impact", "all"}:
-            extras.append("Delivered maintainable APIs and internal tools for day-to-day operations.")
-        if signal in {"scope", "all"}:
-            extras.append("Owned implementation from design through delivery.")
-        prefix = description.rstrip(".") + "." if description else ""
-        rewritten = " ".join(part for part in [prefix, *extras] if part)
-        if raw_text and description and description.lower() not in raw_text.lower():
-            rewritten = f"{rewritten} Aligned with the uploaded CV wording for this role."
-        suggestions.append(
-            {
-                "id": f"exp-{index}-rewrite",
-                "topic": "experience",
-                "title": f"Strengthen {item.get('position') or 'role'} description",
-                "detail": rewritten,
-                "applied": False,
-                "action": "update_experience",
-                "payload": {"index": index, "fields": {"description": rewritten}},
-            }
-        )
-
-    missing = [
-        skill
-        for skill in _target_skills(profile, answers)
-        if skill.lower() not in _skill_set(profile)
+def _local_directions(profile: dict[str, Any], raw_text: str) -> list[dict[str, str]]:
+    titles = _unique_texts(
+        [item.get("position") for item in profile.get("experience") or []]
+    )
+    skills = [skill.lower() for skill in profile.get("skills") or []]
+    haystack = " ".join(
+        titles
+        + list(profile.get("skills") or [])
+        + [profile.get("summary") or "", raw_text[:2000]]
+    ).lower()
+    guesses: list[str] = []
+    for title in titles:
+        guesses.append(title)
+    if any(token in haystack for token in ("data", "sql", "analytics", "dashboard")):
+        guesses.extend(["Data analyst", "Business intelligence analyst"])
+    if any(token in haystack for token in ("python", "fastapi", "backend", "api")):
+        guesses.extend(["Backend developer", "Python developer"])
+    if any(token in haystack for token in ("product", "stakeholder", "roadmap")):
+        guesses.append("Product analyst")
+    if "javascript" in skills or "html" in skills:
+        guesses.append("Full-stack developer")
+    if not guesses:
+        guesses = ["Generalist analyst", "Operations specialist", "Junior developer"]
+    labels = _unique_texts(guesses)[:5]
+    while len(labels) < 3:
+        labels.append(f"Adjacent role {len(labels) + 1}")
+        labels = _unique_texts(labels)
+    return [
+        {
+            "id": _slug(label, f"direction-{index}"),
+            "label": label,
+            "reason": "Derived from the current profile titles, skills, and industries.",
+        }
+        for index, label in enumerate(labels[:5], start=1)
     ]
-    if missing:
-        suggestions.append(
+
+
+def _llm_directions(profile: dict[str, Any], raw_text: str) -> list[dict[str, str]]:
+    parsed = complete_json(
+        system_prompt=(
+            "You are a CV coach. Analyze the candidate profile JSON first, then extracted CV text if present. "
+            "Propose 3 to 5 realistic job-search directions this person could move toward. "
+            "Use only evidence from the profile or CV. Do not invent employers or credentials. "
+            "Return JSON with key directions: an array of objects with id, label, and reason."
+        ),
+        user_prompt=(
+            f"Profile JSON:\n{json.dumps(profile, ensure_ascii=False)}\n\n"
+            f"Extracted CV text:\n{(raw_text or '')[:12000] or '(none)'}"
+        ),
+        temperature=0.2,
+    )
+    cleaned: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for index, item in enumerate(parsed.get("directions") or parsed.get("items") or [], start=1):
+        if isinstance(item, str):
+            label = item.strip()
+            reason = ""
+            raw_id = ""
+        elif isinstance(item, dict):
+            label = str(item.get("label") or item.get("direction") or "").strip()
+            reason = str(item.get("reason") or "").strip()
+            raw_id = str(item.get("id") or "").strip()
+        else:
+            continue
+        if not label or label.lower() in seen:
+            continue
+        seen.add(label.lower())
+        cleaned.append(
             {
-                "id": "skills-missing",
-                "topic": "education",
-                "title": "Add missing target-role skills",
-                "detail": "These skills are typical for the selected target and are not yet on the profile: "
-                + ", ".join(missing),
-                "applied": False,
-                "action": "add_skills",
-                "payload": {"skills": missing},
+                "id": _slug(raw_id or label, f"direction-{index}"),
+                "label": label,
+                "reason": reason,
             }
         )
-        fmt = str(answers.get("education_format") or "any")
-        degree = "course" if fmt in {"course", "any", "certificate"} else "bachelor"
-        if fmt == "degree":
-            degree = "course"
-        time_note = {
-            "evenings": "evening study",
-            "weeks": "a few weeks",
-            "months": "several months",
-            "open": "flexible timing",
-        }.get(str(answers.get("education_time") or "open"), "flexible timing")
-        for skill in missing[:3]:
-            title = f"{skill} for practitioners"
-            if fmt == "certificate":
-                title = f"{skill} certificate"
-            elif fmt == "degree":
-                title = f"{skill} module"
-            suggestions.append(
-                {
-                    "id": f"edu-{skill.lower().replace(' ', '-')}",
-                    "topic": "education",
-                    "title": f"Add education covering {skill}",
-                    "detail": f"{title} ({time_note}) to cover a skill typical target roles expect.",
-                    "applied": False,
-                    "action": "add_education",
-                    "payload": {
-                        "entry": {
-                            "degree": degree if degree in EDUCATION_DEGREES else "course",
-                            "title": title,
-                            "institution": "Suggested study",
-                            "current": True,
-                            "start_month": None,
-                            "start_year": None,
-                            "end_month": None,
-                            "end_year": None,
-                        }
-                    },
-                }
-            )
-    else:
-        already.append("Current skills already cover the typical checklist for the selected target roles.")
+        if len(cleaned) >= 5:
+            break
+    if len(cleaned) < 3:
+        raise LlmError("Coach returned fewer than 3 search directions.")
+    return cleaned
 
-    if not suggestions:
-        already.append("No automatic rewrite was required from the local coach rules.")
-    return already, suggestions
+
+def _local_problems(
+    profile: dict[str, Any], raw_text: str, directions: list[str]
+) -> list[dict[str, str]]:
+    problems: list[dict[str, str]] = []
+    descriptions = [str(item.get("description") or "") for item in profile.get("experience") or []]
+    if any(len(text) < 80 for text in descriptions) or not descriptions:
+        problems.append(
+            {
+                "id": "thin-achievements",
+                "label": "Experience bullets are too thin for ATS matching",
+                "detail": "Several roles lack concrete achievements, tools, and outcomes.",
+            }
+        )
+    if not re.search(r"\d", " ".join(descriptions) + (profile.get("summary") or "")):
+        problems.append(
+            {
+                "id": "no-metrics",
+                "label": "Few measurable results",
+                "detail": "ATS and recruiters look for scope, volume, or outcome numbers already present in the CV.",
+            }
+        )
+    if directions:
+        problems.append(
+            {
+                "id": "direction-keywords",
+                "label": "Keywords are not prepared for multiple CV versions",
+                "detail": (
+                    "The profile should keep a wide achievement set so a later CV can be composed "
+                    f"for each direction: {', '.join(directions)}."
+                ),
+            }
+        )
+    if raw_text and profile.get("skills") and len(profile.get("skills") or []) < 6:
+        problems.append(
+            {
+                "id": "missing-skills",
+                "label": "Skills list may miss ATS keywords from the CV",
+                "detail": "The extracted CV text may contain tools that are not yet listed on the profile.",
+            }
+        )
+    return problems[:3] or [
+        {
+            "id": "generic-wording",
+            "label": "Wording is too generic for automated screening",
+            "detail": "Rewrite achievements with role keywords and clear outcomes.",
+        }
+    ]
+
+
+def _llm_problems(
+    profile: dict[str, Any], raw_text: str, directions: list[str]
+) -> list[dict[str, str]]:
+    parsed = complete_json(
+        system_prompt=(
+            "You are a CV coach. Analyze the profile JSON first, then extracted CV text if present. "
+            "Guess 1 to 3 likely CV problems. The stored profile will later produce multiple CV versions, "
+            "one per search direction, so problems should consider that a wide master profile is needed. "
+            "Do not invent facts. Return JSON with key problems: an array of objects with id, label, and detail."
+        ),
+        user_prompt=(
+            f"Search directions:\n{json.dumps(directions, ensure_ascii=False)}\n\n"
+            f"Profile JSON:\n{json.dumps(profile, ensure_ascii=False)}\n\n"
+            f"Extracted CV text:\n{(raw_text or '')[:12000] or '(none)'}"
+        ),
+        temperature=0.2,
+    )
+    cleaned: list[dict[str, str]] = []
+    for index, item in enumerate(parsed.get("problems") or parsed.get("items") or [], start=1):
+        if isinstance(item, str):
+            label = item.strip()
+            detail = ""
+            raw_id = ""
+        elif isinstance(item, dict):
+            label = str(item.get("label") or item.get("problem") or "").strip()
+            detail = str(item.get("detail") or "").strip()
+            raw_id = str(item.get("id") or "").strip()
+        else:
+            continue
+        if not label:
+            continue
+        cleaned.append(
+            {
+                "id": _slug(raw_id or label, f"problem-{index}"),
+                "label": label,
+                "detail": detail,
+            }
+        )
+        if len(cleaned) >= 3:
+            break
+    if not cleaned:
+        raise LlmError("Coach returned no CV problem guesses.")
+    return cleaned
 
 
 def _sanitize_suggestions(raw: Any) -> list[dict[str, Any]]:
@@ -357,66 +300,283 @@ def _sanitize_suggestions(raw: Any) -> list[dict[str, Any]]:
     return cleaned
 
 
-def _llm_analysis(
-    profile: dict[str, Any], raw_text: str, answers: dict[str, Any]
+def _ats_rewrite(item: dict[str, Any], profile: dict[str, Any], directions: list[str]) -> str:
+    description = str(item.get("description") or "").strip()
+    skills = ", ".join((profile.get("skills") or [])[:6]) or "the listed tools"
+    direction_text = ", ".join(directions) or "the stored search directions"
+    bullets = []
+    if description:
+        bullets.append(description.rstrip(".") + ".")
+    bullets.append(f"Used {skills} to deliver work relevant to {direction_text}.")
+    bullets.append("Documented scope, tools, and outcomes in ATS-readable achievement lines.")
+    return " ".join(bullets)
+
+
+def _local_review(
+    profile: dict[str, Any],
+    raw_text: str,
+    directions: list[str],
+    problems: list[str],
+) -> tuple[list[str], list[dict[str, Any]]]:
+    already: list[str] = []
+    suggestions: list[dict[str, Any]] = []
+    if profile.get("experience"):
+        already.append(f"{len(profile['experience'])} experience entries are available for rewriting.")
+    if profile.get("skills"):
+        already.append("Skills already listed: " + ", ".join(profile["skills"][:8]) + ".")
+    if directions:
+        already.append("Search directions stored: " + ", ".join(directions) + ".")
+    if problems:
+        already.append("Selected CV problems: " + "; ".join(problems) + ".")
+
+    direction_text = ", ".join(directions) or "the chosen directions"
+    summary = str(profile.get("summary") or "").strip()
+    wide_summary = (
+        (summary + " ") if summary else ""
+    ) + f"Profile prepared for direction-specific CVs covering {direction_text}."
+    suggestions.append(
+        {
+            "id": "summary-wide",
+            "topic": "summary",
+            "title": "Prepare a wide summary for later CV versions",
+            "detail": wide_summary,
+            "applied": False,
+            "action": "update_summary",
+            "payload": {"summary": wide_summary},
+        }
+    )
+
+    for index, item in enumerate(profile.get("experience") or []):
+        rewritten = _ats_rewrite(item, profile, directions)
+        suggestions.append(
+            {
+                "id": f"exp-{index}-ats",
+                "topic": "experience",
+                "title": f"Rewrite achievements for {item.get('position') or 'role'}",
+                "detail": rewritten,
+                "applied": False,
+                "action": "update_experience",
+                "payload": {"index": index, "fields": {"description": rewritten}},
+            }
+        )
+
+    if raw_text:
+        missing = []
+        lower_skills = {skill.lower() for skill in profile.get("skills") or []}
+        for token in re.findall(r"\b[A-Z][A-Za-z0-9+.#]{2,}\b", raw_text):
+            if token.lower() not in lower_skills and token.lower() not in {item.lower() for item in missing}:
+                missing.append(token)
+            if len(missing) >= 5:
+                break
+        if missing:
+            suggestions.append(
+                {
+                    "id": "skills-from-cv",
+                    "topic": "skills",
+                    "title": "Add ATS keywords found in the extracted CV",
+                    "detail": "These tokens appear in the CV text and are not yet skills: " + ", ".join(missing),
+                    "applied": False,
+                    "action": "add_skills",
+                    "payload": {"skills": missing},
+                }
+            )
+    return already, suggestions
+
+
+def _llm_review(
+    profile: dict[str, Any],
+    raw_text: str,
+    directions: list[str],
+    problems: list[str],
 ) -> tuple[list[str], list[dict[str, Any]]]:
     parsed = complete_json(
         system_prompt=(
-            "You are a CV coach. Analyze the candidate profile JSON and extracted CV text. "
-            "First list what is already correct. Then suggest concrete profile JSON changes. "
-            "Topics: improve work-experience representation; suggest education "
-            "(courses/certs/degrees) covering skills missing for the chosen target roles. "
-            "Do not invent employers or dates that contradict the CV. "
+            "You are a CV coach. Analyze the profile JSON first, then extracted CV text if present. "
+            "Help add and rewrite achievements so they pass ATS screening. "
+            "Prepare the master profile so a wide CV can later be composed for each stored search direction. "
+            "Do not invent employers, dates, metrics, or tools that are not supported by the profile or CV. "
+            "Keep wording factual. Prefer achievement lines with action, scope, tools, and outcome when the source supports it. "
             "Return JSON with keys already_correct (array of strings) and suggestions (array). "
-            "Each suggestion needs id, topic (experience|education), title, detail, action, payload. "
+            "Each suggestion needs id, topic (experience|summary|skills|education), title, detail, action, payload. "
             "Allowed actions: update_experience {index, fields}, add_experience {entry}, "
             "update_education {index, fields}, add_education {entry}, add_skills {skills}, "
-            "update_summary {summary}. Education degree must be one of "
-            + ", ".join(EDUCATION_DEGREES)
-            + ". Experience/education entries use start_month, start_year, end_month, end_year, current."
+            "update_summary {summary}."
         ),
         user_prompt=(
-            f"Answers:\n{json.dumps(answers, ensure_ascii=False)}\n\n"
+            f"Search directions:\n{json.dumps(directions, ensure_ascii=False)}\n\n"
+            f"Selected CV problems:\n{json.dumps(problems, ensure_ascii=False)}\n\n"
             f"Profile JSON:\n{json.dumps(profile, ensure_ascii=False)}\n\n"
-            f"Extracted CV text:\n{(raw_text or '')[:12000]}"
+            f"Extracted CV text:\n{(raw_text or '')[:12000] or '(none)'}"
         ),
         temperature=0.2,
     )
     already = parsed.get("already_correct") or []
     if not isinstance(already, list):
         already = [str(already)]
-    return [str(item) for item in already if str(item).strip()], _sanitize_suggestions(
-        parsed.get("suggestions")
+    suggestions = _sanitize_suggestions(parsed.get("suggestions") or parsed.get("items"))
+    if not suggestions:
+        raise LlmError("Coach returned no usable achievement suggestions.")
+    return [str(item) for item in already if str(item).strip()], suggestions
+
+
+def start_session(db: Session) -> CoachSession:
+    session = reset_session(db)
+    profile, raw_text = _profile_bundle(db)
+    directions, engine, note = _llm_or_local(
+        lambda: _llm_directions(profile, raw_text),
+        lambda: _local_directions(profile, raw_text),
     )
+    session.status = "asking"
+    session.step = 0
+    session.engine = engine
+    session.note = note
+    session.answers = {"offered_directions": directions}
+    flag_modified(session, "answers")
+    db.commit()
+    db.refresh(session)
+    return session
+
+
+def current_question(session: CoachSession) -> dict[str, Any] | None:
+    if session.status != "asking":
+        return None
+    answers = session.answers or {}
+    if session.step == 0:
+        return {
+            "id": "directions",
+            "topic": "search directions",
+            "prompt": "Which directions do you want to move toward?",
+            "help": "Choose one or more directions derived from your profile. You can also add your own.",
+            "choices": answers.get("offered_directions") or [],
+        }
+    if session.step == 1:
+        return {
+            "id": "problems",
+            "topic": "CV problems",
+            "prompt": "Which CV problems should we fix first?",
+            "help": (
+                "These guesses come from your profile. Later, one CV can be composed per stored search direction, "
+                "so the master profile needs achievements that can support each version."
+            ),
+            "choices": answers.get("offered_problems") or [],
+        }
+    return None
+
+
+def answered_transcript(session: CoachSession) -> list[dict[str, str]]:
+    rows = []
+    answers = session.answers or {}
+    directions = answers.get("selected_directions") or []
+    if directions:
+        rows.append(
+            {
+                "prompt": "Which directions do you want to move toward?",
+                "answer": ", ".join(directions),
+            }
+        )
+    problems = answers.get("selected_problems") or []
+    custom_problem = str(answers.get("custom_problem") or "").strip()
+    if problems or custom_problem:
+        labels = list(problems)
+        if custom_problem:
+            labels.append(custom_problem)
+        rows.append(
+            {
+                "prompt": "Which CV problems should we fix first?",
+                "answer": "; ".join(labels),
+            }
+        )
+    return rows
+
+
+def _choice_map(choices: list[dict[str, Any]]) -> dict[str, str]:
+    mapping = {}
+    for item in choices:
+        if isinstance(item, dict) and item.get("id"):
+            mapping[str(item["id"])] = str(item.get("label") or item["id"])
+    return mapping
+
+
+def answer_question(db: Session, form: FormData) -> CoachSession:
+    session = get_or_create_session(db)
+    question = current_question(session)
+    if session.status != "asking" or not question:
+        return session
+    answers = dict(session.answers or {})
+    profile, raw_text = _profile_bundle(db)
+
+    if session.step == 0:
+        offered = _choice_map(answers.get("offered_directions") or [])
+        selected = [
+            offered[item]
+            for item in form.getlist("direction")
+            if str(item) in offered
+        ]
+        custom = _split_csv(str(form.get("custom_directions") or ""))
+        chosen = _unique_texts(selected + custom)
+        if not chosen:
+            raise ValueError("Choose at least one direction or add your own.")
+        profile["search_directions"] = chosen
+        save_profile_data(db, profile)
+        problems, engine, note = _llm_or_local(
+            lambda: _llm_problems(profile, raw_text, chosen),
+            lambda: _local_problems(profile, raw_text, chosen),
+        )
+        answers["selected_directions"] = chosen
+        answers["custom_directions"] = custom
+        answers["offered_problems"] = problems
+        session.answers = answers
+        session.step = 1
+        session.engine = engine or session.engine
+        session.note = note
+        flag_modified(session, "answers")
+        db.commit()
+        db.refresh(session)
+        return session
+
+    offered_problems = answers.get("offered_problems") or []
+    problem_map = _choice_map(offered_problems)
+    selected_labels = [
+        problem_map[item]
+        for item in form.getlist("problem")
+        if str(item) in problem_map
+    ]
+    custom_problem = str(form.get("custom_problem") or "").strip()
+    chosen_problems = _unique_texts(selected_labels + ([custom_problem] if custom_problem else []))
+    if not chosen_problems:
+        raise ValueError("Choose at least one CV problem or describe your own.")
+    answers["selected_problems"] = selected_labels
+    answers["custom_problem"] = custom_problem
+    session.answers = answers
+    session.step = 2
+    flag_modified(session, "answers")
+    db.commit()
+    db.refresh(session)
+    return analyze_session(db)
 
 
 def analyze_session(db: Session) -> CoachSession:
     session = get_or_create_session(db)
-    profile_row = get_or_create_profile(db)
-    profile = normalize_profile_dict(profile_row.data)
-    raw_text = profile_row.raw_text or ""
+    profile, raw_text = _profile_bundle(db)
     answers = session.answers or {}
-    note = ""
-    engine = "local"
+    directions = list(answers.get("selected_directions") or profile.get("search_directions") or [])
+    problems = list(answers.get("selected_problems") or [])
+    custom_problem = str(answers.get("custom_problem") or "").strip()
+    if custom_problem:
+        problems.append(custom_problem)
     already: list[str]
     suggestions: list[dict[str, Any]]
+    engine = "local"
+    note = ""
     if settings.llm_enabled:
         try:
-            already, suggestions = _llm_analysis(profile, raw_text, answers)
+            already, suggestions = _llm_review(profile, raw_text, directions, problems)
             engine = settings.resolved_llm_provider
-            if not suggestions:
-                local_already, local_suggestions = _local_analysis(profile, raw_text, answers)
-                already = already or local_already
-                suggestions = local_suggestions
-                note = (
-                    f"{settings.llm_provider_label} returned no usable suggestions, "
-                    "so the local coach filled in."
-                )
-        except LlmError:
-            already, suggestions = _local_analysis(profile, raw_text, answers)
+        except LlmError as exc:
+            already, suggestions = _local_review(profile, raw_text, directions, problems)
             note = f"{settings.llm_provider_label} coach failed. Used the local fallback."
     else:
-        already, suggestions = _local_analysis(profile, raw_text, answers)
+        already, suggestions = _local_review(profile, raw_text, directions, problems)
         note = "No LLM API key is set, so the local coach was used."
 
     session.status = "review"

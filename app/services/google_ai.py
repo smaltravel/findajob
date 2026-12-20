@@ -105,6 +105,8 @@ def complete_json(
     except json.JSONDecodeError as exc:
         raise LlmError(f"{PROVIDER} did not return valid JSON") from exc
 
+    if isinstance(parsed, list):
+        return {"items": parsed}
     if not isinstance(parsed, dict):
         raise LlmError(f"{PROVIDER} JSON root must be an object")
     return parsed

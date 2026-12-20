@@ -72,6 +72,7 @@ def empty_profile() -> dict[str, Any]:
         "experience": [],
         "industries": [],
         "languages": {},
+        "search_directions": [],
     }
 
 
@@ -247,6 +248,19 @@ def normalize_profile_dict(raw: dict[str, Any] | None) -> dict[str, Any]:
             for name, level in languages.items()
             if str(name).strip()
         }
+
+    directions = raw.get("search_directions") or []
+    if isinstance(directions, str):
+        directions = [part.strip() for part in directions.split(",") if part.strip()]
+    seen_directions: set[str] = set()
+    cleaned_directions: list[str] = []
+    for item in directions:
+        text = str(item).strip()
+        key = text.lower()
+        if text and key not in seen_directions:
+            cleaned_directions.append(text)
+            seen_directions.add(key)
+    profile["search_directions"] = cleaned_directions
 
     profile["total_experience_months"] = sum(
         int(entry.get("total_months") or 0) for entry in profile["experience"]

@@ -1,12 +1,6 @@
 <section class="card" id="coach-board">
   {% if message %}<div class="flash ok">{{ message }}</div>{% endif %}
-  {% if errors %}
-    <div class="flash err">
-      <ul class="errors">
-        {% for error in errors %}<li>{{ error }}</li>{% endfor %}
-      </ul>
-    </div>
-  {% endif %}
+  {% if errors %}<div class="flash err">{% for error in errors %}<p class="flash-line">{{ error }}</p>{% endfor %}</div>{% endif %}
 
   <p class="muted">
     Profile: <b>{{ data.name or "unnamed" }}</b>
@@ -14,6 +8,9 @@
     · {{ data.education|length }} education
     · {{ llm_provider_label }} {% if llm_enabled %}on ({{ model_name }}){% else %}off — local coach{% endif %}
   </p>
+  {% if data.search_directions %}
+    <p>{% for direction in data.search_directions %}<span class="pill">{{ direction }}</span> {% endfor %}</p>
+  {% endif %}
 
   {% if transcript %}
     <h2>Answers so far</h2>
@@ -26,7 +23,8 @@
 
   {% if session.status == "idle" %}
     <h2>Start</h2>
-    <p>The coach asks five predefined questions covering work experience wording and education for missing skills.</p>
+    <p>The coach reads the profile JSON first, then extracted CV text if it exists, and proposes search directions from that analysis.</p>
+    {% if session.note %}<p class="muted">{{ session.note }}</p>{% endif %}
     <form method="post" action="/coach/start" hx-post="/coach/start" hx-target="#coach-board" hx-swap="outerHTML">
       <button type="submit">Start chat</button>
     </form>
@@ -34,13 +32,33 @@
     <h2>Question {{ session.step + 1 }} of {{ question_total }}</h2>
     <p class="pill">{{ question.topic }}</p>
     <p><b>{{ question.prompt }}</b></p>
+    <p class="muted">{{ question.help }}</p>
+    {% if session.note %}<p class="muted">{{ session.note }}</p>{% endif %}
     <form method="post" action="/coach/answer" hx-post="/coach/answer" hx-target="#coach-board" hx-swap="outerHTML">
-      {% for key, label in question.choices %}
+      {% for choice in question.choices %}
         <label class="choice">
-          <input type="radio" name="choice" value="{{ key }}" required>
-          <span>{{ label }}</span>
+          {% if question.id == "directions" %}
+            <input type="checkbox" name="direction" value="{{ choice.id }}">
+          {% else %}
+            <input type="checkbox" name="problem" value="{{ choice.id }}">
+          {% endif %}
+          <span>
+            <b>{{ choice.label }}</b>
+            {% if choice.reason %}<br><span class="muted">{{ choice.reason }}</span>{% endif %}
+            {% if choice.detail %}<br><span class="muted">{{ choice.detail }}</span>{% endif %}
+          </span>
         </label>
       {% endfor %}
+      {% if question.id == "directions" %}
+        <label>Add your own directions
+          <input type="text" name="custom_directions" value="" placeholder="Data analyst, BI consultant" data-direction-input>
+        </label>
+        <div class="chip-row" data-direction-chips></div>
+      {% else %}
+        <label>Describe another CV problem
+          <textarea class="short" name="custom_problem" placeholder="Anything the guesses missed"></textarea>
+        </label>
+      {% endif %}
       <div class="row" style="margin-top:0.8rem">
         <button type="submit">Continue</button>
       </div>
@@ -57,9 +75,9 @@
       <p class="muted">No strengths were listed.</p>
     {% endif %}
 
-    <h2>Suggested changes</h2>
+    <h2>ATS achievement suggestions</h2>
     {% if session.note %}<p class="muted">{{ session.note }}</p>{% endif %}
-    <p class="muted">Engine: {{ session.engine or "local" }}. Apply writes the profile JSON immediately. You can still edit any block on Profile.</p>
+    <p class="muted">Engine: {{ session.engine or "local" }}. Apply writes the profile JSON immediately. You can still edit any block on Profile. Stored search directions stay on the profile for later CV versions.</p>
     {% if session.suggestions %}
       {% for suggestion in session.suggestions %}
         <article class="nested suggestion {% if suggestion.applied %}applied{% endif %}">
