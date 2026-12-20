@@ -1,0 +1,93 @@
+<section class="card" id="coach-board">
+  {% if message %}<div class="flash ok">{{ message }}</div>{% endif %}
+  {% if errors %}
+    <div class="flash err">
+      <ul class="errors">
+        {% for error in errors %}<li>{{ error }}</li>{% endfor %}
+      </ul>
+    </div>
+  {% endif %}
+
+  <p class="muted">
+    Profile: <b>{{ data.name or "unnamed" }}</b>
+    · {{ data.experience|length }} experience
+    · {{ data.education|length }} education
+    · OpenRouter {% if llm_enabled %}on ({{ model_name }}){% else %}off — local coach{% endif %}
+  </p>
+
+  {% if transcript %}
+    <h2>Answers so far</h2>
+    <ol class="transcript">
+      {% for row in transcript %}
+        <li><b>{{ row.prompt }}</b><br><span class="muted">{{ row.answer }}</span></li>
+      {% endfor %}
+    </ol>
+  {% endif %}
+
+  {% if session.status == "idle" %}
+    <h2>Start</h2>
+    <p>The coach asks five predefined questions covering work experience wording and education for missing skills.</p>
+    <form method="post" action="/coach/start" hx-post="/coach/start" hx-target="#coach-board" hx-swap="outerHTML">
+      <button type="submit">Start chat</button>
+    </form>
+  {% elif session.status == "asking" and question %}
+    <h2>Question {{ session.step + 1 }} of {{ question_total }}</h2>
+    <p class="pill">{{ question.topic }}</p>
+    <p><b>{{ question.prompt }}</b></p>
+    <form method="post" action="/coach/answer" hx-post="/coach/answer" hx-target="#coach-board" hx-swap="outerHTML">
+      {% for key, label in question.choices %}
+        <label class="choice">
+          <input type="radio" name="choice" value="{{ key }}" required>
+          <span>{{ label }}</span>
+        </label>
+      {% endfor %}
+      <div class="row" style="margin-top:0.8rem">
+        <button type="submit">Continue</button>
+      </div>
+    </form>
+  {% elif session.status == "review" %}
+    <h2>Already in good shape</h2>
+    {% if session.already_correct %}
+      <ul class="plain">
+        {% for item in session.already_correct %}
+          <li>{{ item }}</li>
+        {% endfor %}
+      </ul>
+    {% else %}
+      <p class="muted">No strengths were listed.</p>
+    {% endif %}
+
+    <h2>Suggested changes</h2>
+    {% if session.note %}<p class="muted">{{ session.note }}</p>{% endif %}
+    <p class="muted">Engine: {{ session.engine or "local" }}. Apply writes the profile JSON immediately. You can still edit any block on Profile.</p>
+    {% if session.suggestions %}
+      {% for suggestion in session.suggestions %}
+        <article class="nested suggestion {% if suggestion.applied %}applied{% endif %}">
+          <div class="block-head">
+            <div>
+              <span class="pill">{{ suggestion.topic }}</span>
+              <b>{{ suggestion.title }}</b>
+            </div>
+            {% if suggestion.applied %}
+              <span class="muted">Applied</span>
+            {% else %}
+              <form method="post" action="/coach/apply/{{ suggestion.id }}" hx-post="/coach/apply/{{ suggestion.id }}" hx-target="#coach-board" hx-swap="outerHTML">
+                <button type="submit">Apply</button>
+              </form>
+            {% endif %}
+          </div>
+          <p>{{ suggestion.detail }}</p>
+        </article>
+      {% endfor %}
+    {% else %}
+      <p class="muted">No changes suggested.</p>
+    {% endif %}
+    <p style="margin-top:0.9rem"><a href="/profile">Open profile blocks</a></p>
+  {% endif %}
+
+  {% if session.status != "idle" %}
+    <form method="post" action="/coach/reset" hx-post="/coach/reset" hx-target="#coach-board" hx-swap="outerHTML" style="margin-top:1rem">
+      <button type="submit" class="secondary">Restart coach</button>
+    </form>
+  {% endif %}
+</section>

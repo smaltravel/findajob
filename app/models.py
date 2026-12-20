@@ -20,6 +20,22 @@ APPLICATION_STATUSES = (
 )
 
 
+class CoachSession(Base):
+    __tablename__ = "coach_sessions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    status: Mapped[str] = mapped_column(String, default="idle")
+    step: Mapped[int] = mapped_column(Integer, default=0)
+    answers: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict)
+    already_correct: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    suggestions: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    engine: Mapped[str] = mapped_column(String, default="")
+    note: Mapped[str] = mapped_column(Text, default="")
+    updated_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime, default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow
+    )
+
+
 class Profile(Base):
     __tablename__ = "profiles"
 

@@ -13,6 +13,16 @@ from app.cv_schema import empty_profile, format_period, normalize_profile_dict
 from app.db import get_db
 from app.models import APPLICATION_STATUSES
 from app.profile_blocks import PROFILE_BLOCKS, block_context, parse_block_form
+from app.services.coach import (
+    QUESTIONS,
+    answer_question,
+    answered_transcript,
+    apply_suggestion,
+    get_or_create_session,
+    question_by_step,
+    reset_session,
+    start_session,
+)
 from app.services.extract import ExtractError
 from app.services.jobs import ingest_vacancies, list_jobs, set_application_status, status_counts
 from app.services.pdf_cv import compose_cv_pdf
@@ -71,6 +81,32 @@ def _block_response(
     }
     context.update(block_context())
     return templates.TemplateResponse(request, "partials/profile_block.html", context)
+
+
+def _coach_context(
+    request: Request,
+    db: Session,
+    message: str = "",
+    errors: list[str] | None = None,
+):
+    session = get_or_create_session(db)
+    profile = get_or_create_profile(db)
+    template = "partials/coach_board.html" if request.headers.get("HX-Request") else "coach.html"
+    return templates.TemplateResponse(
+        request,
+        template,
+        {
+            "session": session,
+            "question": question_by_step(session.step),
+            "question_total": len(QUESTIONS),
+            "transcript": answered_transcript(session),
+            "data": normalize_profile_dict(profile.data),
+            "llm_enabled": settings.llm_enabled,
+            "model_name": settings.openrouter_model,
+            "message": message,
+            "errors": errors or [],
+        },
+    )
 
 
 def _jobs_context(request: Request, db: Session, message: str = "", status: str | None = None):
@@ -180,6 +216,55 @@ def profile_pdf(db: Session = Depends(get_db)):
         media_type="application/pdf",
         headers={"Content-Disposition": f'attachment; filename="{filename}.pdf"'},
     )
+
+
+@router.get("/coach", response_class=HTMLResponse)
+def coach_page(request: Request, db: Session = Depends(get_db)):
+    return _coach_context(request, db)
+
+
+@router.post("/coach/start", response_class=HTMLResponse)
+def coach_start(request: Request, db: Session = Depends(get_db)):
+    start_session(db)
+    if request.headers.get("HX-Request"):
+        return _coach_context(request, db, message="Chat started.")
+    return RedirectResponse(url="/coach", status_code=303)
+
+
+@router.post("/coach/answer", response_class=HTMLResponse)
+def coach_answer(request: Request, db: Session = Depends(get_db), choice: str = Form("")):
+    try:
+        session = answer_question(db, choice)
+    except ValueError as exc:
+        if request.headers.get("HX-Request"):
+            return _coach_context(request, db, errors=[str(exc)])
+        return RedirectResponse(url="/coach", status_code=303)
+    message = "Analysis ready." if session.status == "review" else ""
+    if request.headers.get("HX-Request"):
+        return _coach_context(request, db, message=message)
+    return RedirectResponse(url="/coach", status_code=303)
+
+
+@router.post("/coach/apply/{suggestion_id}", response_class=HTMLResponse)
+def coach_apply(request: Request, suggestion_id: str, db: Session = Depends(get_db)):
+    try:
+        apply_suggestion(db, suggestion_id)
+        message = "Applied to the profile JSON. You can still edit the blocks on Profile."
+        errors: list[str] = []
+    except ValueError as exc:
+        message = ""
+        errors = [str(exc)]
+    if request.headers.get("HX-Request"):
+        return _coach_context(request, db, message=message, errors=errors)
+    return RedirectResponse(url="/coach", status_code=303)
+
+
+@router.post("/coach/reset", response_class=HTMLResponse)
+def coach_reset(request: Request, db: Session = Depends(get_db)):
+    reset_session(db)
+    if request.headers.get("HX-Request"):
+        return _coach_context(request, db, message="Coach reset.")
+    return RedirectResponse(url="/coach", status_code=303)
 
 
 @router.get("/jobs", response_class=HTMLResponse)

@@ -18,7 +18,7 @@ pip install -r requirements-local.txt
 cp .env.example .env
 ```
 
-Edit `.env` and set `OPENROUTER_API_KEY` if you want automatic CV normalization and optional LLM match notes. Without a key the app still runs: CV text is saved, you edit the profile blocks yourself, and matching uses local metrics only.
+Edit `.env` and set `OPENROUTER_API_KEY` if you want automatic CV normalization, CV coach analysis, and optional LLM match notes. `OPENROUTER_MODEL` defaults to `google/gemma-4-26b-a4b-it:free` when unset; a value in `.env` wins. Without a key the app still runs: CV text is saved, you edit the profile blocks yourself, the coach uses a local fallback, and matching uses local metrics only.
 
 ### Run locally
 
@@ -30,6 +30,7 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 Open <http://127.0.0.1:8000>.
 
 - **Profile**: upload a PDF or DOCX, edit profile blocks that map to `schemas/cv-schema.json` (pencil to edit, check to save), download a PDF composed from that JSON. Total experience is computed from experience dates.
+- **Coach**: guided Q&A (one predefined question at a time) to improve work-experience wording and suggest education for missing target-role skills. Apply writes the profile JSON immediately; you can still edit any block afterward. Uses OpenRouter when `OPENROUTER_API_KEY` is set, otherwise a deterministic local fallback. If `OPENROUTER_MODEL` is unset, the default is `google/gemma-4-26b-a4b-it:free`.
 - **Shortlist**: fetch BA fixture vacancies, keep (`packet_ready`) or skip, then update tracker status (`new`, `skipped`, `packet_ready`, `applied`, `reject`, `invite`, `ghost`).
 - Runtime files live in gitignored `data/` (`findajob.db`, `profile.json`, uploads).
 
