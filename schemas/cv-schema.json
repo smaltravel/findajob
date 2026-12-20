@@ -90,7 +90,7 @@
           "type": "integer"
         },
         "description": {
-          "description": "Job description and responsibilities",
+          "description": "Markdown achievement bullets for the role: action, scope, tools, role-fit keywords, and measurable impact only when the source already contains it",
           "title": "Description",
           "type": "string"
         }

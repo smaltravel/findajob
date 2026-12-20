@@ -9,6 +9,7 @@ from reportlab.lib.units import mm
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 
 from app.cv_schema import LANGUAGE_LABELS, format_period, normalize_profile_dict
+from app.markdown_cv import markdown_pdf_blocks
 
 
 def _months_label(months: int) -> str:
@@ -42,6 +43,13 @@ def compose_cv_pdf(profile_data: dict[str, Any]) -> bytes:
     )
     body = ParagraphStyle("Body", parent=styles["BodyText"], leading=14)
     muted = ParagraphStyle("Muted", parent=body, textColor="#444444")
+    bullet = ParagraphStyle(
+        "Bullet",
+        parent=body,
+        leftIndent=12,
+        bulletIndent=0,
+        bulletFontName="Times-Roman",
+    )
 
     story = []
     story.append(Paragraph(profile.get("name") or "Curriculum vitae", styles["Title"]))
@@ -87,7 +95,11 @@ def compose_cv_pdf(profile_data: dict[str, Any]) -> bytes:
             story.append(Paragraph(title, body))
             story.append(Paragraph(format_period(item), muted))
             if item.get("description"):
-                story.append(Paragraph(item["description"], body))
+                for kind, markup in markdown_pdf_blocks(item["description"]):
+                    if kind == "bullet":
+                        story.append(Paragraph(markup, bullet, bulletText="•"))
+                    else:
+                        story.append(Paragraph(markup, body))
             story.append(Spacer(1, 4))
 
     if profile.get("education"):

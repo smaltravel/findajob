@@ -11,6 +11,7 @@ from starlette.datastructures import FormData
 
 from app.config import settings
 from app.cv_schema import normalize_profile_dict
+from app.markdown_cv import ensure_experience_markdown, experience_markdown_from_suggestion
 from app.models import CoachSession
 from app.services.llm import LlmError, complete_json
 from app.services.profile import get_or_create_profile, save_profile_data
@@ -27,6 +28,7 @@ ALLOWED_ACTIONS = {
     "update_location",
 }
 SLUG_RE = re.compile(r"[^a-z0-9]+")
+BULLET_LINE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
 
 
 def _slug(text: str, fallback: str) -> str:
@@ -288,12 +290,27 @@ def _sanitize_suggestions(raw: Any) -> list[dict[str, Any]]:
         if action not in ALLOWED_ACTIONS:
             continue
         payload = item.get("payload") if isinstance(item.get("payload"), dict) else {}
+        detail = str(item.get("detail") or "")
+        if action in {"update_experience", "add_experience"}:
+            markdown = experience_markdown_from_suggestion(
+                {"payload": payload, "detail": detail}
+            )
+            if action == "update_experience":
+                fields = payload.get("fields") if isinstance(payload.get("fields"), dict) else {}
+                fields = dict(fields)
+                fields["description"] = markdown
+                payload = {**payload, "fields": fields}
+            elif isinstance(payload.get("entry"), dict):
+                entry = dict(payload["entry"])
+                entry["description"] = markdown
+                payload = {**payload, "entry": entry}
+            detail = markdown or detail
         cleaned.append(
             {
                 "id": str(item.get("id") or f"sug-{index}"),
                 "topic": str(item.get("topic") or "experience"),
                 "title": str(item.get("title") or "Suggestion"),
-                "detail": str(item.get("detail") or ""),
+                "detail": detail,
                 "applied": bool(item.get("applied")),
                 "action": action,
                 "payload": payload,
@@ -302,16 +319,46 @@ def _sanitize_suggestions(raw: Any) -> list[dict[str, Any]]:
     return cleaned
 
 
+def _bold_keywords(text: str, keywords: list[str]) -> str:
+    result = text
+    for keyword in sorted({item.strip() for item in keywords if str(item).strip()}, key=len, reverse=True):
+        pattern = re.compile(rf"(?<!\*)\b({re.escape(keyword)})\b(?!\*)", re.IGNORECASE)
+        result = pattern.sub(lambda match: f"**{match.group(1)}**", result)
+    return result
+
+
+def _source_metrics(text: str) -> list[str]:
+    return re.findall(r"\b\d+(?:[.,]\d+)?%?\b", text or "")
+
+
 def _ats_rewrite(item: dict[str, Any], profile: dict[str, Any], directions: list[str]) -> str:
     description = str(item.get("description") or "").strip()
-    skills = ", ".join((profile.get("skills") or [])[:6]) or "the listed tools"
-    direction_text = ", ".join(directions) or "the stored search directions"
-    bullets = []
-    if description:
-        bullets.append(description.rstrip(".") + ".")
-    bullets.append(f"Used {skills} to deliver work relevant to {direction_text}.")
-    bullets.append("Documented scope, tools, and outcomes in ATS-readable achievement lines.")
-    return " ".join(bullets)
+    skills = [str(skill).strip() for skill in (profile.get("skills") or []) if str(skill).strip()]
+    keywords = skills[:6] + list(directions)
+    skill_text = ", ".join(f"**{skill}**" for skill in skills[:6]) or "the listed tools"
+    direction_text = ", ".join(f"**{direction}**" for direction in directions) or "the stored search directions"
+    bullets: list[str] = []
+    source_lines = [
+        BULLET_LINE.sub("", line).strip()
+        for line in description.replace("\r\n", "\n").split("\n")
+        if line.strip()
+    ]
+    if not source_lines and description:
+        source_lines = [description]
+    for line in source_lines[:3]:
+        bullets.append(_bold_keywords(line.rstrip("."), keywords))
+    if not bullets:
+        position = str(item.get("position") or "the role").strip()
+        company = str(item.get("company") or "the employer").strip()
+        bullets.append(f"**Delivered** {position} work at {company}")
+    bullets.append(f"**Used** {skill_text} on work relevant to {direction_text}")
+    metrics = _source_metrics(description)
+    if metrics:
+        bullets.append("Kept source-backed figures already present in the CV: " + ", ".join(metrics))
+    else:
+        scope = str(item.get("company") or "the listed employer")
+        bullets.append(f"**Scoped** the work to {scope} using only facts already on the profile")
+    return "\n".join(f"- {bullet.rstrip('.')}." for bullet in bullets)
 
 
 def _local_review(
@@ -399,6 +446,11 @@ def _llm_review(
             "Prepare the master profile so a wide CV can later be composed for each stored search direction. "
             "Do not invent employers, dates, metrics, or tools that are not supported by the profile or CV. "
             "Keep wording factual. Prefer achievement lines with action, scope, tools, and outcome when the source supports it. "
+            "Write every experience description as Markdown: 3 to 6 lines starting with '- '. "
+            "Bold tools and role-fit keywords with **double asterisks**. "
+            "Emphasize achievement bullets, tools, scope, role-fit keywords for the stored search directions, "
+            "and measurable impact only when that number already appears in the profile or CV. Never invent metrics. "
+            "Put the full Markdown rewrite in both detail and payload.fields.description or payload.entry.description. "
             "Return JSON with keys already_correct (array of strings) and suggestions (array). "
             "Each suggestion needs id, topic (experience|summary|skills|education), title, detail, action, payload. "
             "Allowed actions: update_experience {index, fields}, add_experience {entry}, "
@@ -839,10 +891,16 @@ def _apply_action(profile: dict[str, Any], suggestion: dict[str, Any]) -> dict[s
         fields = payload.get("fields") if isinstance(payload.get("fields"), dict) else {}
         experience = list(updated.get("experience") or [])
         if 0 <= index < len(experience):
-            experience[index] = {**experience[index], **fields}
+            merged = {**experience[index], **fields}
+            if "description" in merged:
+                merged["description"] = ensure_experience_markdown(str(merged.get("description") or ""))
+            experience[index] = merged
             updated["experience"] = experience
     elif action == "add_experience" and isinstance(payload.get("entry"), dict):
-        updated["experience"] = list(updated.get("experience") or []) + [payload["entry"]]
+        entry = dict(payload["entry"])
+        if "description" in entry:
+            entry["description"] = ensure_experience_markdown(str(entry.get("description") or ""))
+        updated["experience"] = list(updated.get("experience") or []) + [entry]
     elif action == "update_education":
         index = int(payload.get("index", -1))
         fields = payload.get("fields") if isinstance(payload.get("fields"), dict) else {}

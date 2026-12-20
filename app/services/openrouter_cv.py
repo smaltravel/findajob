@@ -13,6 +13,9 @@ location.location_type must be remote, onsite, hybrid, or any.
 Experience and education dates use start_month, start_year, end_month, end_year.
 If a role or study is ongoing, set current to true and leave end_month and end_year null.
 Do not invent total_experience_months; it is computed from experience dates.
+Write each experience.description as Markdown achievement bullets.
+Use "- " lines. Bold tools and role-fit keywords with **double asterisks**.
+Focus on action, scope, tools, and outcomes. Include a metric only when the CV text already contains that number.
 """
 
 

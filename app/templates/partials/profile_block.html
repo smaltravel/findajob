@@ -138,7 +138,10 @@
               </div>
               <input type="hidden" name="exp_current" data-current-value value="{{ '1' if item.current else '0' }}">
               <label class="check"><input type="checkbox" data-current-toggle {% if item.current %}checked{% endif %}> Currently employed</label>
-              <label>Description <textarea class="short" name="description">{{ item.description }}</textarea></label>
+              <label>Description (Markdown)
+                <textarea class="short markdown" name="description">{{ item.description }}</textarea>
+              </label>
+              <p class="muted">Use `-` bullets. Bold tools and role-fit keywords with `**`. Add a metric only if it is already true.</p>
               <button type="button" class="secondary" data-remove-row>Remove role</button>
             </div>
           {% else %}
@@ -163,7 +166,9 @@
               </div>
               <input type="hidden" name="exp_current" data-current-value value="0">
               <label class="check"><input type="checkbox" data-current-toggle> Currently employed</label>
-              <label>Description <textarea class="short" name="description"></textarea></label>
+              <label>Description (Markdown)
+                <textarea class="short markdown" name="description"></textarea>
+              </label>
               <button type="button" class="secondary" data-remove-row>Remove role</button>
             </div>
           {% endfor %}
@@ -312,7 +317,7 @@
           <div class="nested">
             <b>{{ item.position or "Role" }}</b> — {{ item.company or "—" }}
             <p class="muted">{{ item|period }}</p>
-            {% if item.description %}<p>{{ item.description }}</p>{% endif %}
+            {% if item.description %}<div class="md">{{ item.description|md|safe }}</div>{% endif %}
           </div>
         {% endfor %}
       {% else %}<p class="muted">No experience yet.</p>{% endif %}

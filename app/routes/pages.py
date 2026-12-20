@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.cv_schema import empty_profile, format_period, normalize_profile_dict
+from app.markdown_cv import render_markdown_html
 from app.db import get_db
 from app.models import APPLICATION_STATUSES
 from app.profile_blocks import PROFILE_BLOCKS, block_context, parse_block_form
@@ -37,6 +38,7 @@ from app.services.profile import (
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 templates.env.filters["period"] = format_period
+templates.env.filters["md"] = render_markdown_html
 
 router = APIRouter()
 

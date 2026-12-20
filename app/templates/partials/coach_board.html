@@ -109,7 +109,11 @@
               </form>
             {% endif %}
           </div>
-          <p>{{ suggestion.detail }}</p>
+          {% if suggestion.action in ["update_experience", "add_experience"] %}
+            <div class="md">{{ suggestion.detail|md|safe }}</div>
+          {% else %}
+            <p>{{ suggestion.detail }}</p>
+          {% endif %}
         </article>
       {% endfor %}
     {% else %}
