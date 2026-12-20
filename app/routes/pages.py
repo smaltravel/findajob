@@ -165,7 +165,7 @@ def _finish_cv_ingest(request: Request, db: Session, upload_path: Path, original
             db,
             errors=[
                 str(exc),
-                "The uploaded CV is saved on this machine; retry without choosing the file again.",
+                "The uploaded CV is still selected; click Upload and extract again without choosing a new file.",
             ],
         )
     if errors:
@@ -193,15 +193,6 @@ async def profile_upload(
         original_name = saved["filename"] or saved["path"].name
         return _finish_cv_ingest(request, db, saved["path"], original_name)
     return _profile_context(request, db, errors=["Choose a PDF or DOCX file."])
-
-
-@router.post("/profile/upload/retry", response_class=HTMLResponse)
-def profile_upload_retry(request: Request, db: Session = Depends(get_db)):
-    saved = saved_cv_upload(get_or_create_profile(db))
-    if not saved["available"] or saved["path"] is None:
-        return _profile_context(request, db, errors=["No saved CV file to retry."])
-    original_name = saved["filename"] or saved["path"].name
-    return _finish_cv_ingest(request, db, saved["path"], original_name)
 
 
 @router.get("/profile/blocks/{block_name}", response_class=HTMLResponse)

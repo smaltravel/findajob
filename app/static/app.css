@@ -109,3 +109,14 @@ label.check input { width: auto; }
 .transcript { margin: 0; padding-left: 1.1rem; }
 .transcript li { margin: 0.35rem 0; }
 .suggestion.applied { opacity: 0.7; }
+.saved-file {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  margin: 0.35rem 0 0.45rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #f7f3ea;
+}
+.saved-file span { color: var(--muted); font-size: 0.9rem; }
