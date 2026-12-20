@@ -87,17 +87,10 @@ def saved_cv_upload(profile: Profile | None = None) -> dict:
                 if not filename:
                     filename = candidate.name
                 break
-    display_path = ""
-    if path is not None:
-        try:
-            display_path = str(path.relative_to(settings.data_dir.parent))
-        except ValueError:
-            display_path = str(path)
     return {
         "available": path is not None,
         "filename": filename,
         "path": path,
-        "display_path": display_path,
     }
 
 
@@ -121,9 +114,7 @@ def ingest_cv_file(db: Session, upload_path: Path, original_name: str) -> tuple[
             used_llm = 1
             note = "CV normalized with OpenRouter. Review and edit the profile blocks below."
         else:
-            errors.append(
-                "OpenRouter normalize failed. The uploaded CV is still selected; click Upload and extract again without choosing a new file."
-            )
+            errors.append(error or "OpenRouter normalize failed.")
             if has_existing:
                 note = "Saved extracted text and kept the current profile."
             else:

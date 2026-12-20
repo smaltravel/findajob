@@ -160,14 +160,7 @@ def _finish_cv_ingest(request: Request, db: Session, upload_path: Path, original
         _profile, note, errors = ingest_cv_file(db, upload_path, original_name)
     except ExtractError as exc:
         remember_cv_upload(db, original_name)
-        return _profile_context(
-            request,
-            db,
-            errors=[
-                str(exc),
-                "The uploaded CV is still selected; click Upload and extract again without choosing a new file.",
-            ],
-        )
+        return _profile_context(request, db, errors=[str(exc)])
     if errors:
         return _profile_context(request, db, errors=errors)
     return RedirectResponse(url=f"/profile?msg={quote(note)}", status_code=303)

@@ -22,6 +22,30 @@ def _strip_fences(text: str) -> str:
     return cleaned
 
 
+def _http_error_detail(response: httpx.Response) -> str:
+    body = (response.text or "").strip()
+    try:
+        parsed = response.json()
+    except ValueError:
+        parsed = None
+    message = ""
+    if isinstance(parsed, dict):
+        error = parsed.get("error")
+        if isinstance(error, dict):
+            message = str(error.get("message") or "").strip()
+        elif error:
+            message = str(error).strip()
+        if not message:
+            message = str(parsed.get("message") or "").strip()
+    detail = message or body or (response.reason_phrase or "").strip()
+    if len(detail) > 2000:
+        detail = detail[:2000] + "…"
+    status = response.status_code
+    if detail:
+        return f"OpenRouter HTTP {status}: {detail}"
+    return f"OpenRouter HTTP {status}"
+
+
 def complete_json(
     *,
     system_prompt: str,
@@ -62,6 +86,8 @@ def complete_json(
             response = client.post(url, headers=headers, json=payload)
             response.raise_for_status()
             body = response.json()
+    except httpx.HTTPStatusError as exc:
+        raise OpenRouterError(_http_error_detail(exc.response)) from exc
     except httpx.HTTPError as exc:
         raise OpenRouterError(f"OpenRouter request failed: {exc}") from exc
 
