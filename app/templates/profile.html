@@ -16,10 +16,20 @@
     <p class="muted">PDF or DOCX. Text is extracted locally. {% if llm_enabled %}OpenRouter will normalize it into the profile blocks.{% else %}Without an API key the app stores raw text. Edit the blocks below; an empty profile is used only when none exists yet.{% endif %}</p>
     <form method="post" action="/profile/upload" enctype="multipart/form-data">
       <label>CV file
-        <input type="file" name="cv_file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" required>
+        <input type="file" name="cv_file" accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document" {% if not saved_cv.available %}required{% endif %}>
       </label>
-      <button type="submit">Upload and extract</button>
+      {% if saved_cv.available %}
+        <p class="muted">Saved on this machine: <b>{{ saved_cv.filename or "last CV" }}</b>. Leave the file picker empty to reuse it, or choose a new file.</p>
+      {% endif %}
+      <div class="row">
+        <button type="submit">Upload and extract</button>
+      </div>
     </form>
+    {% if saved_cv.available %}
+      <form method="post" action="/profile/upload/retry" style="margin-top:0.6rem">
+        <button type="submit" class="secondary">Retry {{ saved_cv.filename or "saved CV" }}</button>
+      </form>
+    {% endif %}
     {% if profile.source_filename %}
       <p class="muted">Last file: {{ profile.source_filename }} · LLM normalized: {{ "yes" if profile.normalized_with_llm else "no" }}</p>
     {% endif %}

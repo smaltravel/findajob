@@ -26,7 +26,13 @@ from app.services.coach import (
 from app.services.extract import ExtractError
 from app.services.jobs import ingest_vacancies, list_jobs, set_application_status, status_counts
 from app.services.pdf_cv import compose_cv_pdf
-from app.services.profile import get_or_create_profile, ingest_cv_file, save_profile_block
+from app.services.profile import (
+    get_or_create_profile,
+    ingest_cv_file,
+    remember_cv_upload,
+    save_profile_block,
+    saved_cv_upload,
+)
 
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
@@ -50,6 +56,7 @@ def _profile_context(
         "message": message,
         "errors": errors or [],
         "llm_enabled": settings.llm_enabled,
+        "saved_cv": saved_cv_upload(profile),
         "editing_block": editing_block,
         "mode": "view",
         "block_message": "",
@@ -148,23 +155,53 @@ def profile_page(request: Request, db: Session = Depends(get_db), msg: str = "")
     return _profile_context(request, db, message=msg)
 
 
+def _finish_cv_ingest(request: Request, db: Session, upload_path: Path, original_name: str):
+    try:
+        _profile, note, errors = ingest_cv_file(db, upload_path, original_name)
+    except ExtractError as exc:
+        remember_cv_upload(db, original_name)
+        return _profile_context(
+            request,
+            db,
+            errors=[
+                str(exc),
+                "The uploaded CV is saved on this machine; retry without choosing the file again.",
+            ],
+        )
+    if errors:
+        return _profile_context(request, db, message=note, errors=errors)
+    return RedirectResponse(url=f"/profile?msg={quote(note)}", status_code=303)
+
+
 @router.post("/profile/upload", response_class=HTMLResponse)
 async def profile_upload(
     request: Request,
     db: Session = Depends(get_db),
-    cv_file: UploadFile = File(...),
+    cv_file: UploadFile | None = File(None),
 ):
-    suffix = Path(cv_file.filename or "").suffix.lower()
-    if suffix not in {".pdf", ".docx"}:
-        return _profile_context(request, db, errors=["Upload a PDF or DOCX file."])
+    saved = saved_cv_upload(get_or_create_profile(db))
+    filename = (cv_file.filename if cv_file else "") or ""
+    if filename:
+        suffix = Path(filename).suffix.lower()
+        if suffix not in {".pdf", ".docx"}:
+            return _profile_context(request, db, errors=["Upload a PDF or DOCX file."])
+        dest = settings.uploads_dir / f"cv{suffix}"
+        dest.write_bytes(await cv_file.read())
+        remember_cv_upload(db, filename)
+        return _finish_cv_ingest(request, db, dest, filename)
+    if saved["available"] and saved["path"] is not None:
+        original_name = saved["filename"] or saved["path"].name
+        return _finish_cv_ingest(request, db, saved["path"], original_name)
+    return _profile_context(request, db, errors=["Choose a PDF or DOCX file."])
 
-    dest = settings.uploads_dir / f"cv{suffix}"
-    dest.write_bytes(await cv_file.read())
-    try:
-        _profile, note = ingest_cv_file(db, dest, cv_file.filename or dest.name)
-    except ExtractError as exc:
-        return _profile_context(request, db, errors=[str(exc)])
-    return RedirectResponse(url=f"/profile?msg={quote(note)}", status_code=303)
+
+@router.post("/profile/upload/retry", response_class=HTMLResponse)
+def profile_upload_retry(request: Request, db: Session = Depends(get_db)):
+    saved = saved_cv_upload(get_or_create_profile(db))
+    if not saved["available"] or saved["path"] is None:
+        return _profile_context(request, db, errors=["No saved CV file to retry."])
+    original_name = saved["filename"] or saved["path"].name
+    return _finish_cv_ingest(request, db, saved["path"], original_name)
 
 
 @router.get("/profile/blocks/{block_name}", response_class=HTMLResponse)

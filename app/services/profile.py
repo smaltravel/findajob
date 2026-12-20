@@ -62,15 +62,48 @@ def save_profile_block(db: Session, patch: dict) -> tuple[Profile, list[str]]:
     return save_profile_data(db, merge_block(current, patch))
 
 
-def ingest_cv_file(db: Session, upload_path: Path, original_name: str) -> tuple[Profile, str]:
-    raw_text = extract_text(upload_path)
+def remember_cv_upload(db: Session, original_name: str) -> Profile:
     profile = get_or_create_profile(db)
+    profile.source_filename = original_name or profile.source_filename
+    db.commit()
+    db.refresh(profile)
+    _write_profile_json(profile)
+    return profile
+
+
+def saved_cv_upload(profile: Profile | None = None) -> dict:
+    filename = (profile.source_filename if profile else "") or ""
+    suffix = Path(filename).suffix.lower() if filename else ""
+    path = None
+    if suffix in {".pdf", ".docx"}:
+        candidate = settings.uploads_dir / f"cv{suffix}"
+        if candidate.exists():
+            path = candidate
+    if path is None:
+        for candidate_suffix in (".pdf", ".docx"):
+            candidate = settings.uploads_dir / f"cv{candidate_suffix}"
+            if candidate.exists():
+                path = candidate
+                if not filename:
+                    filename = candidate.name
+                break
+    return {
+        "available": path is not None,
+        "filename": filename,
+        "path": path,
+    }
+
+
+def ingest_cv_file(db: Session, upload_path: Path, original_name: str) -> tuple[Profile, str, list[str]]:
+    profile = remember_cv_upload(db, original_name)
+    raw_text = extract_text(upload_path)
     profile.raw_text = raw_text
     profile.source_filename = original_name
 
     existing = normalize_profile_dict(profile.data)
     has_existing = bool(existing.get("name") or existing.get("skills") or existing.get("experience"))
     note = "Saved extracted text. Add OPENROUTER_API_KEY to normalize automatically."
+    errors: list[str] = []
     used_llm = 0
     data = existing if has_existing else empty_profile()
 
@@ -80,10 +113,14 @@ def ingest_cv_file(db: Session, upload_path: Path, original_name: str) -> tuple[
             data = normalized
             used_llm = 1
             note = "CV normalized with OpenRouter. Review and edit the profile blocks below."
-        elif has_existing:
-            note = f"OpenRouter normalize failed ({error}). Saved raw text and kept the current profile."
         else:
-            note = f"OpenRouter normalize failed ({error}). Saved raw text and an empty profile."
+            errors.append(
+                "OpenRouter normalize failed. The uploaded CV is saved on this machine; retry without choosing the file again."
+            )
+            if has_existing:
+                note = "Saved extracted text and kept the current profile."
+            else:
+                note = "Saved extracted text and an empty profile."
     elif has_existing:
         note = "Saved extracted text. OpenRouter key is missing, so the current profile was kept for you to edit."
     profile.data = data
@@ -91,7 +128,7 @@ def ingest_cv_file(db: Session, upload_path: Path, original_name: str) -> tuple[
     db.commit()
     db.refresh(profile)
     _write_profile_json(profile)
-    return profile, note
+    return profile, note, errors
 
 
 def settings_llm_ready() -> bool:
