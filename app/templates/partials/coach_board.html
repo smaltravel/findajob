@@ -92,9 +92,9 @@
 
     <h2>ATS and bio suggestions</h2>
     {% if session.note %}<p class="muted">{{ session.note }}</p>{% endif %}
-    <p class="muted">Engine: {{ session.engine or "local" }}. Apply writes the profile JSON immediately. You can still edit any block on Profile. Bios are stored as a default About plus one version per search direction.</p>
-    {% if session.suggestions %}
-      {% for suggestion in session.suggestions %}
+    <p class="muted">Engine: {{ session.engine or "local" }}. Each card shows the current text on the left and the proposed text on the right. Apply writes the right side into the profile JSON immediately. You can still edit any block on Profile.</p>
+    {% if suggestions %}
+      {% for suggestion in suggestions %}
         <article class="nested suggestion {% if suggestion.applied %}applied{% endif %}">
           <div class="block-head">
             <div>
@@ -109,11 +109,24 @@
               </form>
             {% endif %}
           </div>
-          {% if suggestion.action in ["update_experience", "add_experience"] %}
-            <div class="md">{{ suggestion.detail|md|safe }}</div>
-          {% else %}
-            <p>{{ suggestion.detail }}</p>
-          {% endif %}
+          <div class="diff-grid">
+            <div class="diff-pane">
+              <p class="muted">Before</p>
+              {% if suggestion.render == "markdown" %}
+                <div class="md">{{ suggestion.before|md|safe }}</div>
+              {% else %}
+                <p>{{ suggestion.before }}</p>
+              {% endif %}
+            </div>
+            <div class="diff-pane">
+              <p class="muted">After</p>
+              {% if suggestion.render == "markdown" %}
+                <div class="md">{{ suggestion.after|md|safe }}</div>
+              {% else %}
+                <p>{{ suggestion.after }}</p>
+              {% endif %}
+            </div>
+          </div>
         </article>
       {% endfor %}
     {% else %}

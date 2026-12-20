@@ -18,6 +18,7 @@ from app.services.coach import (
     QUESTION_TOTAL,
     answer_question,
     answered_transcript,
+    annotate_suggestions,
     apply_suggestion,
     current_question,
     get_or_create_session,
@@ -111,6 +112,10 @@ def _coach_context(
             "question_total": QUESTION_TOTAL,
             "transcript": answered_transcript(session),
             "data": normalize_profile_dict(profile.data),
+            "suggestions": annotate_suggestions(
+                normalize_profile_dict(profile.data),
+                session.suggestions,
+            ),
             "llm_enabled": settings.llm_enabled,
             "llm_provider_label": settings.llm_provider_label,
             "model_name": settings.llm_model,

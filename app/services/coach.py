@@ -29,6 +29,10 @@ ALLOWED_ACTIONS = {
 }
 SLUG_RE = re.compile(r"[^a-z0-9]+")
 BULLET_LINE = re.compile(r"^\s*(?:[-*+]|\d+[.)])\s+")
+ID_INDEX_RE = re.compile(
+    r"(?:^|[_-])(?:exp|experience|edu|education)[_-]?(\d+)(?:$|[_-])",
+    re.IGNORECASE,
+)
 
 
 def _slug(text: str, fallback: str) -> str:
@@ -306,17 +310,199 @@ def _sanitize_suggestions(raw: Any) -> list[dict[str, Any]]:
                 payload = {**payload, "entry": entry}
             detail = markdown or detail
         cleaned.append(
-            {
-                "id": str(item.get("id") or f"sug-{index}"),
-                "topic": str(item.get("topic") or "experience"),
-                "title": str(item.get("title") or "Suggestion"),
-                "detail": detail,
-                "applied": bool(item.get("applied")),
-                "action": action,
-                "payload": payload,
-            }
+            _normalize_suggestion(
+                {
+                    "id": str(item.get("id") or f"sug-{index}"),
+                    "topic": str(item.get("topic") or "experience"),
+                    "title": str(item.get("title") or "Suggestion"),
+                    "detail": detail,
+                    "applied": bool(item.get("applied")),
+                    "action": action,
+                    "payload": payload,
+                }
+            )
         )
     return cleaned
+
+
+def _coerce_index(value: Any) -> int | None:
+    if value in (None, ""):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _index_from_id(suggestion_id: str) -> int | None:
+    match = ID_INDEX_RE.search(str(suggestion_id or ""))
+    if not match:
+        return None
+    return int(match.group(1))
+
+
+def _normalize_suggestion(
+    suggestion: dict[str, Any],
+    profile: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    item = dict(suggestion)
+    action = str(item.get("action") or "")
+    payload = dict(item.get("payload") or {}) if isinstance(item.get("payload"), dict) else {}
+    detail = str(item.get("detail") or "").strip()
+    fields = dict(payload.get("fields") or {}) if isinstance(payload.get("fields"), dict) else {}
+
+    if action in {"update_experience", "update_education"}:
+        index = _coerce_index(payload.get("index"))
+        if index is None:
+            index = _coerce_index(fields.get("index"))
+        if index is None:
+            index = _index_from_id(str(item.get("id") or ""))
+        if index is not None:
+            payload["index"] = index
+        if action == "update_experience":
+            description = str(fields.get("description") or payload.get("description") or detail)
+            if description:
+                fields["description"] = ensure_experience_markdown(description)
+                payload["fields"] = fields
+                item["detail"] = fields["description"]
+        elif fields:
+            payload["fields"] = fields
+
+    if action == "update_summary" and not str(payload.get("summary") or "").strip() and detail:
+        payload["summary"] = detail
+        item["detail"] = detail
+
+    if action == "set_bio":
+        if not str(payload.get("text") or "").strip() and detail:
+            payload["text"] = detail
+        if not str(payload.get("key") or "").strip():
+            payload["key"] = "default"
+        item["detail"] = str(payload.get("text") or detail)
+
+    if action == "add_skills" and not payload.get("skills") and detail:
+        guessed = [part.strip(" .") for part in re.split(r"[,:]", detail) if part.strip(" .")]
+        if guessed:
+            payload["skills"] = guessed[-8:]
+
+    item["payload"] = payload
+    if profile is not None:
+        before, after, render = _before_after(profile, item)
+        item["before"] = before
+        item["after"] = after
+        item["render"] = render
+        if item.get("applied") and not _proposal_reflected(profile, item):
+            item["applied"] = False
+    return item
+
+
+def _before_after(profile: dict[str, Any], suggestion: dict[str, Any]) -> tuple[str, str, str]:
+    action = str(suggestion.get("action") or "")
+    payload = suggestion.get("payload") or {}
+    fields = payload.get("fields") if isinstance(payload.get("fields"), dict) else {}
+    if action == "update_experience":
+        index = _coerce_index(payload.get("index"))
+        experience = profile.get("experience") or []
+        before = ""
+        if index is not None and 0 <= index < len(experience):
+            before = str(experience[index].get("description") or "")
+        after = str(fields.get("description") or suggestion.get("detail") or "")
+        return before or "No description yet.", after, "markdown"
+    if action == "add_experience":
+        entry = payload.get("entry") if isinstance(payload.get("entry"), dict) else {}
+        after = str(entry.get("description") or suggestion.get("detail") or "")
+        return "No role yet.", after, "markdown"
+    if action == "update_summary":
+        before = str(profile.get("summary") or (profile.get("bios") or {}).get("default") or "")
+        after = str(payload.get("summary") or suggestion.get("detail") or "")
+        return before or "No summary yet.", after, "text"
+    if action == "set_bio":
+        key = str(payload.get("key") or "default")
+        bios = profile.get("bios") or {}
+        before = str(bios.get(key) or (profile.get("summary") if key == "default" else "") or "")
+        after = str(payload.get("text") or suggestion.get("detail") or "")
+        return before or "No bio yet.", after, "text"
+    if action == "add_skills":
+        current = [str(skill) for skill in (profile.get("skills") or [])]
+        added = [str(skill).strip() for skill in (payload.get("skills") or []) if str(skill).strip()]
+        after_skills = current[:]
+        existing = {skill.lower() for skill in after_skills}
+        for skill in added:
+            if skill.lower() not in existing:
+                after_skills.append(skill)
+                existing.add(skill.lower())
+        return ", ".join(current) or "No skills yet.", ", ".join(after_skills), "text"
+    if action == "update_education":
+        index = _coerce_index(payload.get("index"))
+        education = profile.get("education") or []
+        before = ""
+        if index is not None and 0 <= index < len(education):
+            row = education[index]
+            before = " · ".join(
+                part for part in (row.get("title"), row.get("institution"), row.get("degree")) if part
+            )
+        after_bits = [
+            str(fields.get(key) or "")
+            for key in ("title", "institution", "degree")
+            if fields.get(key)
+        ]
+        after = " · ".join(after_bits) or str(suggestion.get("detail") or "")
+        return before or "No education entry yet.", after, "text"
+    if action == "add_education":
+        entry = payload.get("entry") if isinstance(payload.get("entry"), dict) else {}
+        after = " · ".join(
+            str(entry.get(key) or "") for key in ("title", "institution", "degree") if entry.get(key)
+        ) or str(suggestion.get("detail") or "")
+        return "No education entry yet.", after, "text"
+    if action == "update_location":
+        location = profile.get("location") or {}
+        before = ", ".join(
+            part
+            for part in (
+                location.get("city"),
+                location.get("country"),
+                location.get("location_type"),
+            )
+            if part
+        )
+        proposed = payload.get("location") if isinstance(payload.get("location"), dict) else {}
+        after = ", ".join(
+            str(proposed.get(key) or location.get(key) or "")
+            for key in ("city", "country", "location_type")
+            if proposed.get(key) or location.get(key)
+        )
+        return before or "No location yet.", after, "text"
+    detail = str(suggestion.get("detail") or "")
+    return "Current profile text.", detail, "text"
+
+
+def _proposal_reflected(profile: dict[str, Any], suggestion: dict[str, Any]) -> bool:
+    _before, after, _render = _before_after(profile, suggestion)
+    action = str(suggestion.get("action") or "")
+    payload = suggestion.get("payload") or {}
+    if action == "update_experience":
+        index = _coerce_index(payload.get("index"))
+        experience = profile.get("experience") or []
+        if index is None or not (0 <= index < len(experience)):
+            return False
+        current = ensure_experience_markdown(str(experience[index].get("description") or ""))
+        return current == ensure_experience_markdown(after)
+    if action == "update_summary":
+        return str(profile.get("summary") or "").strip() == str(after).strip()
+    if action == "set_bio":
+        key = str(payload.get("key") or "default")
+        return str((profile.get("bios") or {}).get(key) or "").strip() == str(after).strip()
+    if action == "add_skills":
+        current = {str(skill).lower() for skill in (profile.get("skills") or [])}
+        needed = {str(skill).strip().lower() for skill in (payload.get("skills") or []) if str(skill).strip()}
+        return bool(needed) and needed.issubset(current)
+    return str(_before).strip() == str(after).strip()
+
+
+def annotate_suggestions(
+    profile: dict[str, Any],
+    suggestions: list[dict[str, Any]] | None,
+) -> list[dict[str, Any]]:
+    return [_normalize_suggestion(dict(item), profile) for item in (suggestions or [])]
 
 
 def _bold_keywords(text: str, keywords: list[str]) -> str:
@@ -451,6 +637,8 @@ def _llm_review(
             "Emphasize achievement bullets, tools, scope, role-fit keywords for the stored search directions, "
             "and measurable impact only when that number already appears in the profile or CV. Never invent metrics. "
             "Put the full Markdown rewrite in both detail and payload.fields.description or payload.entry.description. "
+            "Every update_experience or update_education payload must include a 0-based integer index for the existing profile entry. "
+            "Every update_summary payload must include the full proposed summary text. "
             "Return JSON with keys already_correct (array of strings) and suggestions (array). "
             "Each suggestion needs id, topic (experience|summary|skills|education), title, detail, action, payload. "
             "Allowed actions: update_experience {index, fields}, add_experience {entry}, "
@@ -870,6 +1058,7 @@ def analyze_session(db: Session) -> CoachSession:
         already.append(f"Invitation language: {language}.")
     already.append("Location for invitations: " + _location_label(profile) + ".")
 
+    suggestions = annotate_suggestions(profile, suggestions)
     session.status = "review"
     session.already_correct = already
     session.suggestions = suggestions
@@ -884,10 +1073,13 @@ def analyze_session(db: Session) -> CoachSession:
 
 def _apply_action(profile: dict[str, Any], suggestion: dict[str, Any]) -> dict[str, Any]:
     updated = deepcopy(profile)
+    suggestion = _normalize_suggestion(suggestion, profile)
     action = suggestion.get("action")
     payload = suggestion.get("payload") or {}
     if action == "update_experience":
-        index = int(payload.get("index", -1))
+        index = _coerce_index(payload.get("index"))
+        if index is None:
+            index = -1
         fields = payload.get("fields") if isinstance(payload.get("fields"), dict) else {}
         experience = list(updated.get("experience") or [])
         if 0 <= index < len(experience):
@@ -902,7 +1094,9 @@ def _apply_action(profile: dict[str, Any], suggestion: dict[str, Any]) -> dict[s
             entry["description"] = ensure_experience_markdown(str(entry.get("description") or ""))
         updated["experience"] = list(updated.get("experience") or []) + [entry]
     elif action == "update_education":
-        index = int(payload.get("index", -1))
+        index = _coerce_index(payload.get("index"))
+        if index is None:
+            index = -1
         fields = payload.get("fields") if isinstance(payload.get("fields"), dict) else {}
         education = list(updated.get("education") or [])
         if 0 <= index < len(education):
@@ -942,15 +1136,20 @@ def _apply_action(profile: dict[str, Any], suggestion: dict[str, Any]) -> dict[s
 
 def apply_suggestion(db: Session, suggestion_id: str) -> CoachSession:
     session = get_or_create_session(db)
-    suggestions = [dict(item) for item in (session.suggestions or [])]
-    match = next((item for item in suggestions if item.get("id") == suggestion_id), None)
-    if not match:
-        raise ValueError("Unknown suggestion")
-    if match.get("applied"):
-        return session
     profile = normalize_profile_dict(get_or_create_profile(db).data)
-    save_profile_data(db, _apply_action(profile, match))
+    suggestions = [dict(item) for item in (session.suggestions or [])]
+    match_index = next((i for i, item in enumerate(suggestions) if item.get("id") == suggestion_id), None)
+    if match_index is None:
+        raise ValueError("Unknown suggestion")
+    match = _normalize_suggestion(suggestions[match_index], profile)
+    if match.get("applied") and _proposal_reflected(profile, match):
+        return session
+    updated = _apply_action(profile, match)
+    if updated == profile:
+        raise ValueError("Apply did not change the profile JSON.")
+    save_profile_data(db, updated)
     match["applied"] = True
+    suggestions[match_index] = match
     session.suggestions = suggestions
     flag_modified(session, "suggestions")
     db.commit()
