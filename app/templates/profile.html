@@ -3,13 +3,7 @@
 {% block content %}
   <h1>Profile</h1>
   {% if message %}<div class="flash ok">{{ message }}</div>{% endif %}
-  {% if errors %}
-    <div class="flash err">
-      <ul class="errors">
-        {% for error in errors %}<li>{{ error }}</li>{% endfor %}
-      </ul>
-    </div>
-  {% endif %}
+  {% if errors %}<div class="flash err">{% for error in errors %}<p class="flash-line">{{ error }}</p>{% endfor %}</div>{% endif %}
 
   <section class="card">
     <h2>Upload CV</h2>

@@ -66,9 +66,11 @@ button, .button {
 }
 button.secondary, .button.secondary { background: #334155; }
 button.skip { background: var(--skip); }
-.flash { padding: 0.7rem 0.9rem; border-radius: 8px; margin-bottom: 1rem; }
+.flash { padding: 0.45rem 0.75rem; border-radius: 8px; margin-bottom: 1rem; line-height: 1.35; }
 .flash.ok { background: #e5f4ee; }
-.flash.err { background: #fde8e8; color: var(--danger); white-space: pre-wrap; }
+.flash.err { background: #fde8e8; color: var(--danger); }
+.flash-line { margin: 0; white-space: pre-wrap; }
+.flash-line + .flash-line { margin-top: 0.35rem; }
 .job h3 { margin: 0 0 0.25rem; }
 .score { font-weight: 700; color: var(--accent); }
 .pill {
@@ -78,7 +80,8 @@ button.skip { background: var(--skip); }
   background: #efe8db;
   font-size: 0.85rem;
 }
-ul.errors { color: var(--danger); }
+ul.errors { color: var(--danger); margin: 0.4rem 0 0; padding-left: 1.1rem; }
+ul.errors li { margin: 0; }
 footer { max-width: 980px; margin: 0 auto 2rem; padding: 0 1.5rem; color: var(--muted); font-size: 0.9rem; }
 .block-head { display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; }
 .block-head h2 { margin: 0; }
