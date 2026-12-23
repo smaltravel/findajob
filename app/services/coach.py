@@ -13,10 +13,17 @@ from app.config import settings
 from app.cv_schema import normalize_profile_dict
 from app.markdown_cv import ensure_experience_markdown, experience_markdown_from_suggestion
 from app.models import CoachSession
-from app.services.llm import LlmError, complete_json
+from app.services.coach_models import get_saved_coach_model
+from app.services.llm import LlmError, complete_json as llm_complete_json
 from app.services.profile import get_or_create_profile, save_profile_data
 
 QUESTION_TOTAL = 4
+
+
+def complete_json(**kwargs):
+    return llm_complete_json(**kwargs, model=get_saved_coach_model())
+
+
 ALLOWED_ACTIONS = {
     "update_experience",
     "add_experience",
@@ -104,7 +111,7 @@ def _llm_or_local(
         try:
             return llm_fn(), settings.resolved_llm_provider, ""
         except LlmError as exc:
-            return local_fn(), "local", f"{settings.llm_provider_label} coach failed. Used the local fallback."
+            return local_fn(), "local", f"{settings.llm_provider_label} coach failed: {exc}. Used the local fallback."
     return local_fn(), "local", "No LLM API key is set, so the local coach was used."
 
 
@@ -1040,7 +1047,7 @@ def analyze_session(db: Session) -> CoachSession:
             engine = settings.resolved_llm_provider
         except LlmError as exc:
             already, suggestions = _local_review(profile, raw_text, directions, problems)
-            note = f"{settings.llm_provider_label} coach failed. Used the local fallback."
+            note = f"{settings.llm_provider_label} coach failed: {exc}. Used the local fallback."
     else:
         already, suggestions = _local_review(profile, raw_text, directions, problems)
         note = "No LLM API key is set, so the local coach was used."
@@ -1050,6 +1057,8 @@ def analyze_session(db: Session) -> CoachSession:
         engine = "local"
     if bio_note and not note:
         note = bio_note
+    elif bio_note and bio_note not in note:
+        note = f"{note} {bio_note}".strip()
     existing_ids = {item.get("id") for item in suggestions}
     for suggestion in _bio_suggestions(profile, directions, bios):
         if suggestion["id"] not in existing_ids:

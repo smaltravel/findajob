@@ -25,6 +25,13 @@ from app.services.coach import (
     reset_session,
     start_session,
 )
+from app.services.coach_models import (
+    coach_model_choices,
+    default_coach_model,
+    get_saved_coach_model,
+    model_note,
+    save_coach_model,
+)
 from app.services.extract import ExtractError
 from app.services.jobs import ingest_vacancies, list_jobs, set_application_status, status_counts
 from app.services.pdf_cv import compose_cv_pdf
@@ -102,7 +109,12 @@ def _coach_context(
 ):
     session = get_or_create_session(db)
     profile = get_or_create_profile(db)
+    coach_model = get_saved_coach_model(db)
+    choices, list_error = coach_model_choices(db)
     template = "partials/coach_board.html" if request.headers.get("HX-Request") else "coach.html"
+    page_errors = list(errors or [])
+    if list_error and template == "coach.html":
+        page_errors.append(list_error)
     return templates.TemplateResponse(
         request,
         template,
@@ -118,9 +130,13 @@ def _coach_context(
             ),
             "llm_enabled": settings.llm_enabled,
             "llm_provider_label": settings.llm_provider_label,
-            "model_name": settings.llm_model,
+            "model_name": coach_model,
+            "coach_model": coach_model,
+            "coach_model_note": model_note(coach_model),
+            "coach_models": choices,
+            "default_model": default_coach_model(),
             "message": message,
-            "errors": errors or [],
+            "errors": page_errors,
         },
     )
 
@@ -252,6 +268,20 @@ def profile_pdf(db: Session = Depends(get_db)):
 @router.get("/coach", response_class=HTMLResponse)
 def coach_page(request: Request, db: Session = Depends(get_db)):
     return _coach_context(request, db)
+
+
+@router.post("/coach/model", response_class=HTMLResponse)
+def coach_model(request: Request, model: str = Form(""), db: Session = Depends(get_db)):
+    try:
+        saved = save_coach_model(db, model)
+        message = f"Coach model set to {saved}. Normalize and scoring still use {default_coach_model()}."
+        errors: list[str] = []
+    except ValueError as exc:
+        message = ""
+        errors = [str(exc)]
+    if request.headers.get("HX-Request"):
+        return _coach_context(request, db, message=message, errors=errors)
+    return RedirectResponse(url="/coach", status_code=303)
 
 
 @router.post("/coach/start", response_class=HTMLResponse)

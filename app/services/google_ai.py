@@ -6,6 +6,7 @@ from typing import Any
 import httpx
 
 from app.config import settings
+from app.services.coach_models import supports_minimal_thinking
 from app.services.llm_errors import LlmError, http_error_detail, redact_secrets, strip_fences
 
 PROVIDER = "Google AI Studio"
@@ -17,6 +18,7 @@ def build_generate_content_request(
     user_prompt: str,
     schema_hint: dict[str, Any] | None = None,
     temperature: float = 0.1,
+    model: str | None = None,
 ) -> tuple[str, dict[str, str], dict[str, Any]]:
     user_content = user_prompt
     if schema_hint:
@@ -24,23 +26,25 @@ def build_generate_content_request(
             f"{user_prompt}\n\nReturn only valid JSON matching this schema:\n"
             f"{json.dumps(schema_hint, ensure_ascii=False)}"
         )
-    model = settings.google_model.strip() or "gemini-3.5-flash-lite"
+    chosen = (model or settings.google_model).strip() or "gemini-3.5-flash-lite"
     url = (
         settings.google_base_url.rstrip("/")
-        + f"/models/{model}:generateContent"
+        + f"/models/{chosen}:generateContent"
     )
     headers = {
         "Content-Type": "application/json",
         "x-goog-api-key": settings.google_key,
     }
+    generation_config: dict[str, Any] = {
+        "temperature": temperature,
+        "responseMimeType": "application/json",
+    }
+    if supports_minimal_thinking(chosen):
+        generation_config["thinkingConfig"] = {"thinkingLevel": "minimal"}
     payload = {
         "systemInstruction": {"parts": [{"text": system_prompt}]},
         "contents": [{"role": "user", "parts": [{"text": user_content}]}],
-        "generationConfig": {
-            "temperature": temperature,
-            "responseMimeType": "application/json",
-            "thinkingConfig": {"thinkingLevel": "minimal"},
-        },
+        "generationConfig": generation_config,
     }
     return url, headers, payload
 
@@ -74,6 +78,7 @@ def complete_json(
     user_prompt: str,
     schema_hint: dict[str, Any] | None = None,
     temperature: float = 0.1,
+    model: str | None = None,
 ) -> dict[str, Any]:
     """Call Google AI Studio generateContent and parse a JSON object response."""
     if not settings.google_key:
@@ -84,10 +89,11 @@ def complete_json(
         user_prompt=user_prompt,
         schema_hint=schema_hint,
         temperature=temperature,
+        model=model,
     )
 
     try:
-        with httpx.Client(timeout=60.0) as client:
+        with httpx.Client(timeout=120.0) as client:
             response = client.post(url, headers=headers, json=payload)
             response.raise_for_status()
             body = response.json()

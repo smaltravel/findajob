@@ -3,6 +3,21 @@
 {% block content %}
   <h1>CV coach</h1>
   <p class="muted">The coach analyzes your current profile JSON first, plus extracted CV text when present. It proposes search directions, guesses CV problems, asks invitation language and location, then drafts Markdown achievement rewrites and About versions you can apply immediately. Pencil/save on Profile still works afterward.</p>
+  <section class="card" id="coach-model">
+    <h2>Coach model</h2>
+    <p class="muted">This choice is used for coach runs only. CV normalize and job scoring stay on <code>{{ default_model }}</code>. The default stays on the current free model unless you pick another id.</p>
+    <form method="post" action="/coach/model">
+      <label>Model
+        <select name="model">
+          {% for item in coach_models %}
+            <option value="{{ item.id }}" {% if item.id == coach_model %}selected{% endif %}>{{ item.label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <p><b>{{ coach_model }}</b> · {{ coach_model_note }}</p>
+      <button type="submit">Save coach model</button>
+    </form>
+  </section>
   {% include "partials/coach_board.html" %}
 {% endblock %}
 {% block scripts %}

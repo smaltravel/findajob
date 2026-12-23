@@ -15,6 +15,7 @@ def complete_json(
     user_prompt: str,
     schema_hint: dict[str, Any] | None = None,
     temperature: float = 0.1,
+    model: str | None = None,
 ) -> dict[str, Any]:
     """Call the selected LLM provider and parse a JSON object response."""
     if not settings.llm_enabled:
@@ -28,12 +29,14 @@ def complete_json(
                 user_prompt=user_prompt,
                 schema_hint=schema_hint,
                 temperature=temperature,
+                model=model,
             )
         return openrouter.complete_json(
             system_prompt=system_prompt,
             user_prompt=user_prompt,
             schema_hint=schema_hint,
             temperature=temperature,
+            model=model,
         )
     except LlmError:
         raise

@@ -20,6 +20,13 @@ APPLICATION_STATUSES = (
 )
 
 
+class AppSetting(Base):
+    __tablename__ = "app_settings"
+
+    key: Mapped[str] = mapped_column(String, primary_key=True)
+    value: Mapped[str] = mapped_column(Text, default="")
+
+
 class CoachSession(Base):
     __tablename__ = "coach_sessions"
 

@@ -21,6 +21,7 @@ def complete_json(
     user_prompt: str,
     schema_hint: dict[str, Any] | None = None,
     temperature: float = 0.1,
+    model: str | None = None,
 ) -> dict[str, Any]:
     """Call OpenRouter chat completions and parse a JSON object response."""
     if not settings.openrouter_api_key.strip():
@@ -34,7 +35,7 @@ def complete_json(
         )
 
     payload = {
-        "model": settings.openrouter_model,
+        "model": (model or settings.openrouter_model),
         "temperature": temperature,
         "response_format": {"type": "json_object"},
         "messages": [
