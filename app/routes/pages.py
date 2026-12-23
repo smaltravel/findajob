@@ -34,6 +34,7 @@ from app.services.coach_models import (
 )
 from app.services.extract import ExtractError
 from app.services.jobs import ingest_vacancies, list_jobs, set_application_status, status_counts
+from app.services.llm_errors import LlmError, compact_llm_error
 from app.services.pdf_cv import compose_cv_pdf
 from app.services.profile import (
     get_or_create_profile,
@@ -266,8 +267,9 @@ def profile_pdf(db: Session = Depends(get_db)):
 
 
 @router.get("/coach", response_class=HTMLResponse)
-def coach_page(request: Request, db: Session = Depends(get_db)):
-    return _coach_context(request, db)
+def coach_page(request: Request, db: Session = Depends(get_db), err: str = ""):
+    errors = [compact_llm_error(err)] if err.strip() else None
+    return _coach_context(request, db, errors=errors)
 
 
 @router.post("/coach/model", response_class=HTMLResponse)
@@ -286,7 +288,13 @@ def coach_model(request: Request, model: str = Form(""), db: Session = Depends(g
 
 @router.post("/coach/start", response_class=HTMLResponse)
 def coach_start(request: Request, db: Session = Depends(get_db)):
-    start_session(db)
+    try:
+        start_session(db)
+    except LlmError as exc:
+        error = compact_llm_error(str(exc))
+        if request.headers.get("HX-Request"):
+            return _coach_context(request, db, errors=[error])
+        return RedirectResponse(url=f"/coach?err={quote(error)}", status_code=303)
     if request.headers.get("HX-Request"):
         return _coach_context(request, db, message="Chat started.")
     return RedirectResponse(url="/coach", status_code=303)
@@ -301,6 +309,11 @@ async def coach_answer(request: Request, db: Session = Depends(get_db)):
         if request.headers.get("HX-Request"):
             return _coach_context(request, db, errors=[str(exc)])
         return RedirectResponse(url="/coach", status_code=303)
+    except LlmError as exc:
+        error = compact_llm_error(str(exc))
+        if request.headers.get("HX-Request"):
+            return _coach_context(request, db, errors=[error])
+        return RedirectResponse(url=f"/coach?err={quote(error)}", status_code=303)
     message = "Analysis ready." if session.status == "review" else ""
     if request.headers.get("HX-Request"):
         return _coach_context(request, db, message=message)

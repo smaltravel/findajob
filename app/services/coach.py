@@ -15,6 +15,7 @@ from app.markdown_cv import ensure_experience_markdown, experience_markdown_from
 from app.models import CoachSession
 from app.services.coach_models import get_saved_coach_model
 from app.services.llm import LlmError, complete_json as llm_complete_json
+from app.services.llm_errors import compact_llm_error
 from app.services.profile import get_or_create_profile, save_profile_data
 
 QUESTION_TOTAL = 4
@@ -111,7 +112,7 @@ def _llm_or_local(
         try:
             return llm_fn(), settings.resolved_llm_provider, ""
         except LlmError as exc:
-            return local_fn(), "local", f"{settings.llm_provider_label} coach failed: {exc}. Used the local fallback."
+            raise LlmError(compact_llm_error(str(exc))) from exc
     return local_fn(), "local", "No LLM API key is set, so the local coach was used."
 
 
@@ -1018,7 +1019,7 @@ def answer_question(db: Session, form: FormData) -> CoachSession:
         answers["current_location"] = dict(profile["location"])
         answers["location_answer"] = f"{place} · {location_type}"
         session.answers = answers
-        session.step = 4
+        session.step = 3
         flag_modified(session, "answers")
         db.commit()
         db.refresh(session)
@@ -1046,8 +1047,7 @@ def analyze_session(db: Session) -> CoachSession:
             already, suggestions = _llm_review(profile, raw_text, directions, problems)
             engine = settings.resolved_llm_provider
         except LlmError as exc:
-            already, suggestions = _local_review(profile, raw_text, directions, problems)
-            note = f"{settings.llm_provider_label} coach failed: {exc}. Used the local fallback."
+            raise LlmError(compact_llm_error(str(exc))) from exc
     else:
         already, suggestions = _local_review(profile, raw_text, directions, problems)
         note = "No LLM API key is set, so the local coach was used."
