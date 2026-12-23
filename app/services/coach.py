@@ -9,11 +9,10 @@ from sqlalchemy.orm import Session
 from sqlalchemy.orm.attributes import flag_modified
 from starlette.datastructures import FormData
 
-from app.config import settings
 from app.cv_schema import normalize_profile_dict
 from app.markdown_cv import ensure_experience_markdown, experience_markdown_from_suggestion
 from app.models import CoachSession
-from app.services.coach_models import get_saved_coach_model
+from app.services.coach_models import any_llm_key, get_saved_coach_choice
 from app.services.llm import LlmError, complete_json as llm_complete_json
 from app.services.llm_errors import compact_llm_error
 from app.services.profile import get_or_create_profile, save_profile_data
@@ -22,7 +21,8 @@ QUESTION_TOTAL = 4
 
 
 def complete_json(**kwargs):
-    return llm_complete_json(**kwargs, model=get_saved_coach_model())
+    provider, model = get_saved_coach_choice()
+    return llm_complete_json(**kwargs, model=model, provider=provider)
 
 
 ALLOWED_ACTIONS = {
@@ -108,9 +108,10 @@ def _profile_bundle(db: Session) -> tuple[dict[str, Any], str]:
 def _llm_or_local(
     llm_fn, local_fn
 ) -> tuple[Any, str, str]:
-    if settings.llm_enabled:
+    if any_llm_key():
+        provider, _model = get_saved_coach_choice()
         try:
-            return llm_fn(), settings.resolved_llm_provider, ""
+            return llm_fn(), provider, ""
         except LlmError as exc:
             raise LlmError(compact_llm_error(str(exc))) from exc
     return local_fn(), "local", "No LLM API key is set, so the local coach was used."
@@ -1042,10 +1043,10 @@ def analyze_session(db: Session) -> CoachSession:
     suggestions: list[dict[str, Any]]
     engine = "local"
     note = ""
-    if settings.llm_enabled:
+    if any_llm_key():
         try:
             already, suggestions = _llm_review(profile, raw_text, directions, problems)
-            engine = settings.resolved_llm_provider
+            engine = get_saved_coach_choice()[0]
         except LlmError as exc:
             raise LlmError(compact_llm_error(str(exc))) from exc
     else:

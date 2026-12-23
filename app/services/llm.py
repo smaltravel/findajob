@@ -16,14 +16,18 @@ def complete_json(
     schema_hint: dict[str, Any] | None = None,
     temperature: float = 0.1,
     model: str | None = None,
+    provider: str | None = None,
 ) -> dict[str, Any]:
     """Call the selected LLM provider and parse a JSON object response."""
-    if not settings.llm_enabled:
-        if settings.resolved_llm_provider == "google":
-            raise LlmError("GOOGLE_API_KEY or GEMINI_API_KEY is not set")
+    chosen = (provider or settings.resolved_llm_provider).strip().lower()
+    if chosen not in {"google", "openrouter"}:
+        chosen = settings.resolved_llm_provider
+    if chosen == "google" and not settings.google_key:
+        raise LlmError("GOOGLE_API_KEY or GEMINI_API_KEY is not set")
+    if chosen == "openrouter" and not settings.openrouter_api_key.strip():
         raise LlmError("OPENROUTER_API_KEY is not set")
     try:
-        if settings.resolved_llm_provider == "google":
+        if chosen == "google":
             return google_ai.complete_json(
                 system_prompt=system_prompt,
                 user_prompt=user_prompt,

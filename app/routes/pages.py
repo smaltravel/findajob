@@ -26,11 +26,14 @@ from app.services.coach import (
     start_session,
 )
 from app.services.coach_models import (
+    any_llm_key,
+    coach_choice_id,
     coach_model_choices,
     default_coach_model,
-    get_saved_coach_model,
+    get_saved_coach_choice,
     model_note,
-    save_coach_model,
+    provider_label,
+    save_coach_choice,
 )
 from app.services.extract import ExtractError
 from app.services.jobs import ingest_vacancies, list_jobs, set_application_status, status_counts
@@ -110,12 +113,15 @@ def _coach_context(
 ):
     session = get_or_create_session(db)
     profile = get_or_create_profile(db)
-    coach_model = get_saved_coach_model(db)
-    choices, list_error = coach_model_choices(db)
+    coach_provider, coach_model = get_saved_coach_choice(db)
+    choices, groups, list_notes = coach_model_choices(db)
+    selected_note = next(
+        (item["note"] for item in choices if item["provider"] == coach_provider and item["model"] == coach_model),
+        model_note(coach_model, coach_provider),
+    )
     template = "partials/coach_board.html" if request.headers.get("HX-Request") else "coach.html"
     page_errors = list(errors or [])
-    if list_error and template == "coach.html":
-        page_errors.append(list_error)
+    picker_notes = list(list_notes) if template == "coach.html" else []
     return templates.TemplateResponse(
         request,
         template,
@@ -129,12 +135,16 @@ def _coach_context(
                 normalize_profile_dict(profile.data),
                 session.suggestions,
             ),
-            "llm_enabled": settings.llm_enabled,
-            "llm_provider_label": settings.llm_provider_label,
+            "llm_enabled": any_llm_key(),
+            "llm_provider_label": provider_label(coach_provider),
             "model_name": coach_model,
+            "coach_provider": coach_provider,
             "coach_model": coach_model,
-            "coach_model_note": model_note(coach_model),
+            "coach_choice": coach_choice_id(coach_provider, coach_model),
+            "coach_model_note": selected_note,
             "coach_models": choices,
+            "coach_model_groups": groups,
+            "coach_picker_notes": picker_notes,
             "default_model": default_coach_model(),
             "message": message,
             "errors": page_errors,
@@ -273,10 +283,18 @@ def coach_page(request: Request, db: Session = Depends(get_db), err: str = ""):
 
 
 @router.post("/coach/model", response_class=HTMLResponse)
-def coach_model(request: Request, model: str = Form(""), db: Session = Depends(get_db)):
+def coach_model(
+    request: Request,
+    choice: str = Form(""),
+    model: str = Form(""),
+    db: Session = Depends(get_db),
+):
     try:
-        saved = save_coach_model(db, model)
-        message = f"Coach model set to {saved}. Normalize and scoring still use {default_coach_model()}."
+        saved_provider, saved_model = save_coach_choice(db, choice or model)
+        message = (
+            f"Coach model set to {provider_label(saved_provider)} / {saved_model}. "
+            f"Normalize and scoring still use {default_coach_model()}."
+        )
         errors: list[str] = []
     except ValueError as exc:
         message = ""

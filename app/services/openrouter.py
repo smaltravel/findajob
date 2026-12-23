@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 from typing import Any
 
 import httpx
@@ -9,10 +10,24 @@ from app.config import settings
 from app.services.llm_errors import LlmError, http_error_detail, redact_secrets, strip_fences
 
 PROVIDER = "OpenRouter"
+AFFORD_RE = re.compile(r"can only afford (\d+)", re.IGNORECASE)
 
 
 class OpenRouterError(LlmError):
     pass
+
+
+def _affordable_max_tokens(response: httpx.Response) -> int | None:
+    if response.status_code != 402:
+        return None
+    match = AFFORD_RE.search(response.text or "")
+    if not match:
+        return None
+    try:
+        value = int(match.group(1))
+    except ValueError:
+        return None
+    return value if value > 0 else None
 
 
 def complete_json(
@@ -52,8 +67,12 @@ def complete_json(
     url = settings.openrouter_base_url.rstrip("/") + "/chat/completions"
 
     try:
-        with httpx.Client(timeout=60.0) as client:
+        with httpx.Client(timeout=120.0) as client:
             response = client.post(url, headers=headers, json=payload)
+            affordable = _affordable_max_tokens(response)
+            if affordable and "max_tokens" not in payload:
+                payload = {**payload, "max_tokens": affordable}
+                response = client.post(url, headers=headers, json=payload)
             response.raise_for_status()
             body = response.json()
     except httpx.HTTPStatusError as exc:
