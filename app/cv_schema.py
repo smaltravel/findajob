@@ -73,7 +73,7 @@ def empty_profile() -> dict[str, Any]:
         "industries": [],
         "languages": {},
         "search_directions": [],
-        "bios": {"default": ""},
+        "bios": {},
         "cv_language": "both",
     }
 
@@ -265,17 +265,16 @@ def normalize_profile_dict(raw: dict[str, Any] | None) -> dict[str, Any]:
     profile["search_directions"] = cleaned_directions
 
     bios_raw = raw.get("bios") or {}
-    bios: dict[str, str] = {}
+    stored_bios: dict[str, str] = {}
     if isinstance(bios_raw, dict):
         for key, value in bios_raw.items():
             name = str(key).strip()
-            text = str(value or "").strip()
             if name:
-                bios[name] = text
-    default_bio = str(profile.get("summary") or bios.get("default") or "").strip()
-    bios["default"] = default_bio
-    profile["summary"] = default_bio
+                stored_bios[name] = str(value or "").strip()
+    bios = {direction: stored_bios.get(direction, "") for direction in cleaned_directions}
     profile["bios"] = bios
+    if not str(profile.get("summary") or "").strip():
+        profile["summary"] = next((text for text in bios.values() if text), "")
 
     cv_language = str(raw.get("cv_language") or "both").strip().lower()
     if cv_language not in {"german", "english", "both"}:

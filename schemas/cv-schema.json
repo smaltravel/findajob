@@ -196,7 +196,7 @@
       "type": "array"
     },
     "bios": {
-      "description": "About/bio versions keyed by search direction, plus default",
+      "description": "About/bio versions keyed by search direction, one bio per direction",
       "additionalProperties": { "type": "string" },
       "title": "Bios",
       "type": "object"

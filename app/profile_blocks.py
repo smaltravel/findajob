@@ -77,14 +77,14 @@ def parse_block_form(block: str, form: FormData) -> dict[str, Any]:
             },
         }
     if block == "summary":
-        summary = _text(form, "summary")
         keys = [str(item).strip() for item in form.getlist("bio_key")]
         values = [str(item).strip() for item in form.getlist("bio_text")]
-        bios = {"default": summary}
+        bios: dict[str, str] = {}
         for index, key in enumerate(keys):
-            if not key or key == "default":
+            if not key:
                 continue
             bios[key] = values[index] if index < len(values) else ""
+        summary = next((text for text in bios.values() if text), "")
         cv_language = _text(form, "cv_language") or "both"
         if cv_language not in {"german", "english", "both"}:
             cv_language = "both"

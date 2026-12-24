@@ -384,8 +384,10 @@ def _normalize_suggestion(
     if action == "set_bio":
         if not str(payload.get("text") or "").strip() and detail:
             payload["text"] = detail
-        if not str(payload.get("key") or "").strip():
-            payload["key"] = "default"
+        if not str(payload.get("key") or "").strip() and profile is not None:
+            directions = list(profile.get("search_directions") or [])
+            if directions:
+                payload["key"] = directions[0]
         item["detail"] = str(payload.get("text") or detail)
 
     if action == "add_skills" and not payload.get("skills") and detail:
@@ -421,13 +423,13 @@ def _before_after(profile: dict[str, Any], suggestion: dict[str, Any]) -> tuple[
         after = str(entry.get("description") or suggestion.get("detail") or "")
         return "No role yet.", after, "markdown"
     if action == "update_summary":
-        before = str(profile.get("summary") or (profile.get("bios") or {}).get("default") or "")
+        before = str(profile.get("summary") or "")
         after = str(payload.get("summary") or suggestion.get("detail") or "")
         return before or "No summary yet.", after, "text"
     if action == "set_bio":
-        key = str(payload.get("key") or "default")
+        key = str(payload.get("key") or "")
         bios = profile.get("bios") or {}
-        before = str(bios.get(key) or (profile.get("summary") if key == "default" else "") or "")
+        before = str(bios.get(key) or "")
         after = str(payload.get("text") or suggestion.get("detail") or "")
         return before or "No bio yet.", after, "text"
     if action == "add_skills":
@@ -498,7 +500,7 @@ def _proposal_reflected(profile: dict[str, Any], suggestion: dict[str, Any]) -> 
     if action == "update_summary":
         return str(profile.get("summary") or "").strip() == str(after).strip()
     if action == "set_bio":
-        key = str(payload.get("key") or "default")
+        key = str(payload.get("key") or "")
         return str((profile.get("bios") or {}).get(key) or "").strip() == str(after).strip()
     if action == "add_skills":
         current = {str(skill).lower() for skill in (profile.get("skills") or [])}
@@ -680,27 +682,14 @@ def _location_label(profile: dict[str, Any]) -> str:
 
 
 def _local_bios(profile: dict[str, Any], directions: list[str], language: str) -> dict[str, str]:
-    summary = str(profile.get("summary") or profile.get("bios", {}).get("default") or "").strip()
+    summary = str(profile.get("summary") or "").strip()
     skills = ", ".join((profile.get("skills") or [])[:8])
     titles = ", ".join(
         _unique_texts([item.get("position") for item in profile.get("experience") or []])[:4]
     )
     place = _location_label(profile)
-    direction_text = ", ".join(directions) or "the chosen search directions"
     lang = language if language in {"german", "english", "both"} else "both"
-    if lang == "german":
-        default = (
-            f"{summary + ' ' if summary else ''}"
-            f"Profil für {direction_text}. Aktuelle Stationen: {titles or 'siehe Erfahrung'}. "
-            f"Kenntnisse: {skills or 'siehe Fähigkeiten'}. Standort: {place}."
-        ).strip()
-    else:
-        default = (
-            f"{summary + ' ' if summary else ''}"
-            f"Profile prepared for {direction_text}. Recent roles: {titles or 'see experience'}. "
-            f"Tools: {skills or 'see skills'}. Location: {place}."
-        ).strip()
-    bios = {"default": default}
+    bios: dict[str, str] = {}
     for direction in directions:
         if lang == "german":
             text = (
@@ -727,11 +716,11 @@ def _llm_bios(
     parsed = complete_json(
         system_prompt=(
             "You are a CV coach. Draft invitation-ready About/bio texts for the candidate. "
-            "Return JSON with key bios: an object keyed by 'default' plus each search direction string. "
+            "Return JSON with key bios: an object keyed by each search direction string only. "
             "Use only facts from the profile JSON or CV text. Do not invent employers, metrics, or tools. "
             "Write in the requested language: german, english, or both (both means English that still fits a bilingual market). "
             "Each bio should be 3 to 6 sentences, role-fit, and mention location only as already stored. "
-            "Keep a default bio that covers all directions, and one tighter bio per direction."
+            "Write exactly one bio per search direction. Do not add a default bio or any extra key."
         ),
         user_prompt=(
             f"CV language: {language}\n\n"
@@ -747,16 +736,12 @@ def _llm_bios(
             if isinstance(item, dict) and item.get("key"):
                 raw_bios[str(item.get("key"))] = str(item.get("text") or "")
     bios: dict[str, str] = {}
-    default = str(raw_bios.get("default") or "").strip()
-    if default:
-        bios["default"] = default
     for direction in directions:
         text = str(raw_bios.get(direction) or "").strip()
         if text:
             bios[direction] = text
-    if "default" not in bios or any(direction not in bios for direction in directions):
+    if any(direction not in bios for direction in directions):
         fallback = _local_bios(profile, directions, language)
-        bios.setdefault("default", fallback["default"])
         for direction in directions:
             bios.setdefault(direction, fallback[direction])
     return bios
@@ -769,18 +754,17 @@ def _bio_suggestions(
 ) -> list[dict[str, Any]]:
     suggestions: list[dict[str, Any]] = []
     existing = profile.get("bios") or {}
-    keys = ["default"] + list(directions)
-    for key in keys:
+    for key in directions:
         text = str(bios.get(key) or "").strip()
         if not text:
             continue
-        current = str(existing.get(key) or (profile.get("summary") if key == "default" else "") or "").strip()
+        current = str(existing.get(key) or "").strip()
         if current == text:
             continue
-        title = "Default About for all directions" if key == "default" else f"About for {key}"
+        title = f"About for {key}"
         suggestions.append(
             {
-                "id": f"bio-{_slug(key, 'default')}",
+                "id": f"bio-{_slug(key, 'direction')}",
                 "topic": "bio",
                 "title": title,
                 "detail": text,
@@ -1126,17 +1110,16 @@ def _apply_action(profile: dict[str, Any], suggestion: dict[str, Any]) -> dict[s
     elif action == "update_summary":
         summary = str(payload.get("summary") or updated.get("summary") or "")
         updated["summary"] = summary
-        bios = dict(updated.get("bios") or {})
-        bios["default"] = summary
-        updated["bios"] = bios
     elif action == "set_bio":
-        key = str(payload.get("key") or "default").strip() or "default"
+        key = str(payload.get("key") or "").strip()
         text = str(payload.get("text") or "").strip()
-        bios = dict(updated.get("bios") or {})
-        bios[key] = text
-        updated["bios"] = bios
-        if key == "default":
-            updated["summary"] = text
+        directions = [str(item).strip() for item in (updated.get("search_directions") or []) if str(item).strip()]
+        if key in directions:
+            bios = dict(updated.get("bios") or {})
+            bios[key] = text
+            updated["bios"] = bios
+            if not str(updated.get("summary") or "").strip() or key == directions[0]:
+                updated["summary"] = text
     elif action == "update_location" and isinstance(payload.get("location"), dict):
         location = dict(updated.get("location") or {})
         location.update(payload["location"])

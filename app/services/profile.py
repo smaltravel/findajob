@@ -120,8 +120,11 @@ def ingest_cv_file(db: Session, upload_path: Path, original_name: str) -> tuple[
                     if str(value or "").strip():
                         merged_bios[key] = value
                 data["bios"] = merged_bios
-                if existing_bios.get("default") and not str(data.get("summary") or "").strip():
-                    data["summary"] = existing_bios["default"]
+                if not str(data.get("summary") or "").strip():
+                    data["summary"] = next(
+                        (str(value).strip() for value in existing_bios.values() if str(value or "").strip()),
+                        "",
+                    )
             if existing.get("cv_language"):
                 data["cv_language"] = existing.get("cv_language")
             data = normalize_profile_dict(data)
