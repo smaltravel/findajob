@@ -1,5 +1,18 @@
 {
   "$defs": {
+    "Month": {
+      "description": "Calendar month, 1-12",
+      "maximum": 12,
+      "minimum": 1,
+      "title": "Month",
+      "type": ["integer", "null"]
+    },
+    "Year": {
+      "description": "Calendar year",
+      "minimum": 1950,
+      "title": "Year",
+      "type": ["integer", "null"]
+    },
     "Education": {
       "description": "Education entry in CV.",
       "properties": {
@@ -17,13 +30,22 @@
           "title": "Institution",
           "type": "string"
         },
+        "start_month": { "$ref": "#/$defs/Month" },
+        "start_year": { "$ref": "#/$defs/Year" },
+        "end_month": { "$ref": "#/$defs/Month" },
+        "end_year": { "$ref": "#/$defs/Year" },
+        "current": {
+          "description": "True when the education is ongoing",
+          "title": "Current",
+          "type": "boolean"
+        },
         "total_months": {
-          "description": "Total months of education",
+          "description": "Computed months from start/end or ongoing; kept for legacy rows without dates",
           "title": "Total Months",
           "type": "integer"
         }
       },
-      "required": ["degree", "title", "institution", "total_months"],
+      "required": ["degree", "title", "institution"],
       "title": "Education",
       "type": "object"
     },
@@ -53,25 +75,34 @@
           "title": "Position",
           "type": "string"
         },
+        "start_month": { "$ref": "#/$defs/Month" },
+        "start_year": { "$ref": "#/$defs/Year" },
+        "end_month": { "$ref": "#/$defs/Month" },
+        "end_year": { "$ref": "#/$defs/Year" },
+        "current": {
+          "description": "True when currently employed and there is no end date",
+          "title": "Current",
+          "type": "boolean"
+        },
         "total_months": {
-          "description": "Total months of experience",
+          "description": "Computed months from start/end or ongoing; kept for legacy rows without dates",
           "title": "Total Months",
           "type": "integer"
         },
         "description": {
-          "description": "Job description and responsibilities",
+          "description": "Markdown achievement bullets for the role: action, scope, tools, role-fit keywords, and measurable impact only when the source already contains it",
           "title": "Description",
           "type": "string"
         }
       },
-      "required": ["company", "position", "total_months", "description"],
+      "required": ["company", "position", "description"],
       "title": "Experience",
       "type": "object"
     },
     "LanguageProficiency": {
-      "enum": [15, 30, 45, 60, 75, 90, 100],
+      "enum": ["native", "a1", "a2", "b1", "b2", "c1", "c2"],
       "title": "LanguageProficiency",
-      "type": "integer"
+      "type": "string"
     },
     "Location": {
       "description": "Location entry in CV.",
@@ -105,7 +136,7 @@
       "type": "string"
     },
     "total_experience_months": {
-      "description": "Total months of experience",
+      "description": "Computed total months from all experience entries",
       "title": "Total Experience Months",
       "type": "integer"
     },
@@ -142,6 +173,39 @@
       "description": "Languages spoken by the person",
       "title": "Languages",
       "type": "object"
+    },
+    "email": {
+      "description": "Contact email",
+      "title": "Email",
+      "type": "string"
+    },
+    "phone": {
+      "description": "Contact phone",
+      "title": "Phone",
+      "type": "string"
+    },
+    "summary": {
+      "description": "Short professional summary",
+      "title": "About",
+      "type": "string"
+    },
+    "search_directions": {
+      "description": "Target job-search directions used to compose one CV version per direction",
+      "items": { "type": "string" },
+      "title": "Search Directions",
+      "type": "array"
+    },
+    "bios": {
+      "description": "About/bio versions keyed by search direction, one bio per direction",
+      "additionalProperties": { "type": "string" },
+      "title": "Bios",
+      "type": "object"
+    },
+    "cv_language": {
+      "description": "Language used for invitation CVs and bios",
+      "enum": ["german", "english", "both"],
+      "title": "CV Language",
+      "type": "string"
     }
   },
   "required": [

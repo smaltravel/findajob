@@ -1,0 +1,25 @@
+<div class="calendar-wrap">
+  <div class="calendar-head">
+    <a class="button secondary" href="/search?view={{ view }}&day={{ day }}&start={{ start }}&end={{ end }}&month={{ calendar.prev_month }}&status={{ status }}{% if band %}&band={{ band }}{% endif %}{% if filters_applied %}&filters=1{% for direction in selected_directions %}&direction={{ direction|urlencode }}{% endfor %}{% endif %}">Prev</a>
+    <strong>{{ calendar.label }}</strong>
+    <a class="button secondary" href="/search?view={{ view }}&day={{ day }}&start={{ start }}&end={{ end }}&month={{ calendar.next_month }}&status={{ status }}{% if band %}&band={{ band }}{% endif %}{% if filters_applied %}&filters=1{% for direction in selected_directions %}&direction={{ direction|urlencode }}{% endfor %}{% endif %}">Next</a>
+  </div>
+  <div class="calendar" role="grid" aria-label="Search calendar">
+    {% for weekday in calendar.weekdays %}
+      <div class="cal-weekday">{{ weekday }}</div>
+    {% endfor %}
+    {% for week in calendar.weeks %}
+      {% for cell in week %}
+        <a
+          class="cal-day{% if not cell.in_month %} outside{% endif %}{% if cell.in_range %} in-range{% endif %}{% if cell.range_start %} range-start{% endif %}{% if cell.range_end %} range-end{% endif %}{% if cell.selected %} selected{% endif %}{% if cell.today %} today{% endif %}"
+          href="/search?view=day&day={{ cell.iso }}&month={{ calendar.month }}&status={{ status }}"
+          data-cal-day="{{ cell.iso }}"
+        >
+          <span>{{ cell.day }}</span>
+          {% if cell.count > 0 %}<span class="cal-count">{{ cell.count }}</span>{% endif %}
+        </a>
+      {% endfor %}
+    {% endfor %}
+  </div>
+  <p class="muted">Counts appear only on days with saved search entries. Choose Period, then pick a start day and an end day on the calendar.</p>
+</div>

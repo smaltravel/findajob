@@ -1,0 +1,178 @@
+{% extends "base.html" %}
+{% block title %}Findajob · Search{% endblock %}
+{% block content %}
+  <h1>Search</h1>
+  <p class="muted">Search every vacancy-search direction stored on the profile. Match scores use only your profile metrics. Live mode searches the Agentur für Arbeit Jobbörse, extracts vacancy fields with code, and normalizes each result with the free environment model.</p>
+  {% include "partials/search_board.html" %}
+{% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  function periodSelected() {
+    var checked = document.querySelector('#search-filters input[name="view"][value="period"]');
+    return checked && checked.checked;
+  }
+  function markRange(start, end) {
+    document.querySelectorAll("[data-cal-day]").forEach(function (cell) {
+      var iso = cell.getAttribute("data-cal-day");
+      cell.classList.remove("in-range", "range-start", "range-end");
+      if (!start) return;
+      var from = start;
+      var to = end || start;
+      if (to < from) { var swap = from; from = to; to = swap; }
+      if (iso >= from && iso <= to) cell.classList.add("in-range");
+      if (iso === from) cell.classList.add("range-start");
+      if (iso === to) cell.classList.add("range-end");
+    });
+  }
+  document.addEventListener("click", function (event) {
+    var cell = event.target.closest("[data-cal-day]");
+    if (!cell || !periodSelected()) return;
+    event.preventDefault();
+    var iso = cell.getAttribute("data-cal-day");
+    var startInput = document.getElementById("period-start");
+    var endInput = document.getElementById("period-end");
+    if (!startInput || !endInput) return;
+    if (!startInput.value || (startInput.value && endInput.value)) {
+      startInput.value = iso;
+      endInput.value = "";
+      markRange(iso, "");
+      return;
+    }
+    endInput.value = iso;
+    markRange(startInput.value, endInput.value);
+  });
+
+  function currentStatusFilter() {
+    var board = document.getElementById("search-board");
+    if (board) return board.getAttribute("data-status-filter") || "new";
+    var select = document.querySelector('#search-filters select[name="status"]');
+    if (select && select.value) return select.value;
+    return "new";
+  }
+  function visibleCardCount() {
+    return document.querySelectorAll("#search-results .job-card").length;
+  }
+  function updateResultsLabel(suffix) {
+    var label = document.getElementById("search-results-label");
+    var count = visibleCardCount();
+    if (!label) return;
+    label.textContent = "Showing " + count + " saved search " + (count === 1 ? "entry" : "entries") + (suffix ? " · " + suffix : ".");
+  }
+  function ensureEmptyState() {
+    var results = document.getElementById("search-results");
+    if (!results || visibleCardCount()) return;
+    if (!document.getElementById("search-empty")) {
+      results.innerHTML = '<section class="card" id="search-empty"><p class="muted">No saved search entries for this view.</p></section>';
+    }
+  }
+  function removeJobCards(jobId) {
+    document.querySelectorAll('#search-results .job-card[data-job-id="' + jobId + '"]').forEach(function (card) {
+      card.remove();
+    });
+    ensureEmptyState();
+    updateResultsLabel();
+  }
+  document.addEventListener("click", async function (event) {
+    var button = event.target.closest("[data-vacancy-action]");
+    if (!button) return;
+    var action = button.getAttribute("data-vacancy-action");
+    var jobId = button.getAttribute("data-job-id");
+    if (!action || !jobId) return;
+    event.preventDefault();
+    button.disabled = true;
+    try {
+      var body = new FormData();
+      body.set("status", currentStatusFilter());
+      var response = await fetch("/search/vacancies/" + jobId + "/" + action, {
+        method: "POST",
+        body: body
+      });
+      if (!response.ok) throw new Error("Could not update vacancy.");
+      var payload = await response.json();
+      if (payload.deleted || payload.hide) {
+        removeJobCards(jobId);
+        return;
+      }
+      (payload.cards || []).forEach(function (item) {
+        var current = document.querySelector('#search-results .job-card[data-entry-id="' + item.entry_id + '"]');
+        if (current) current.outerHTML = item.html;
+      });
+      updateResultsLabel();
+    } catch (error) {
+      button.disabled = false;
+      var status = document.getElementById("search-live-status");
+      if (status) status.textContent = String(error);
+    }
+  });
+
+  var form = document.getElementById("search-run");
+  if (!form) return;
+  form.addEventListener("submit", async function (event) {
+    event.preventDefault();
+    var results = document.getElementById("search-results");
+    var status = document.getElementById("search-live-status");
+    var label = document.getElementById("search-results-label");
+    var button = form.querySelector("button");
+    var statusFilter = currentStatusFilter();
+    if (!results) return;
+    results.innerHTML = "";
+    if (status) status.textContent = "Search running. Results appear as each vacancy is ready.";
+    if (label) label.textContent = "Showing 0 saved search entries · live.";
+    if (button) button.disabled = true;
+    try {
+      var response = await fetch("/search/run", {
+        method: "POST",
+        headers: { "Accept": "application/x-ndjson" }
+      });
+      if (!response.body) throw new Error("Search stream is unavailable.");
+      var reader = response.body.getReader();
+      var decoder = new TextDecoder();
+      var buffer = "";
+      var shown = 0;
+      while (true) {
+        var chunk = await reader.read();
+        if (chunk.done) break;
+        buffer += decoder.decode(chunk.value, { stream: true });
+        var lines = buffer.split("\n");
+        buffer = lines.pop();
+        for (var i = 0; i < lines.length; i++) {
+          if (!lines[i].trim()) continue;
+          var payload = JSON.parse(lines[i]);
+          if (payload.type === "card") {
+            var cardStatus = payload.status || "new";
+            if (statusFilter === "all" || cardStatus === statusFilter) {
+              results.insertAdjacentHTML("beforeend", payload.html);
+              shown += 1;
+            }
+            if (label) label.textContent = "Showing " + shown + " saved search " + (shown === 1 ? "entry" : "entries") + " · live.";
+          } else if (payload.type === "done") {
+            if (status) status.textContent = payload.message || payload.note || "Search finished.";
+            if (!shown) ensureEmptyState();
+            var counts = {};
+            (payload.date_counts || []).forEach(function (item) { counts[item.date] = item.count; });
+            document.querySelectorAll("[data-cal-day]").forEach(function (cell) {
+              var iso = cell.getAttribute("data-cal-day");
+              var existing = cell.querySelector(".cal-count");
+              if (existing) existing.remove();
+              if (counts[iso] > 0) {
+                var badge = document.createElement("span");
+                badge.className = "cal-count";
+                badge.textContent = String(counts[iso]);
+                cell.appendChild(badge);
+              }
+            });
+          } else if (payload.type === "error") {
+            if (status) status.textContent = payload.message || "Search failed.";
+          }
+        }
+      }
+    } catch (error) {
+      if (status) status.textContent = String(error);
+    } finally {
+      if (button) button.disabled = false;
+    }
+  });
+})();
+</script>
+{% endblock %}

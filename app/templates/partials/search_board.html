@@ -1,0 +1,96 @@
+<div id="search-board" data-status-filter="{{ status }}">
+  {% if message %}<div class="flash ok">{{ message }}</div>{% endif %}
+  {% if errors %}
+    <div class="flash err">{% for error in errors %}<p class="flash-line">{{ error }}</p>{% endfor %}</div>
+  {% endif %}
+
+  <section class="card">
+    <p>Profile: <b>{{ data.name or "unnamed" }}</b>
+      · directions:
+      {% if directions %}
+        {% for direction in directions %}<span class="pill">{{ direction }}</span> {% endfor %}
+      {% else %}
+        <span class="muted">none stored</span>
+      {% endif %}
+    </p>
+    <form method="post" action="/search/run" id="search-run">
+      <button type="submit">Search all profile directions</button>
+    </form>
+    <p class="muted" id="search-live-status">Found vacancies are stored in the local database. Each result is normalized and summarized with the free environment model <code>{{ summary_model }}</code>. If a model call fails, the extracted vacancy text is kept.</p>
+  </section>
+
+  <section class="card">
+    <h2>Saved searches</h2>
+    <form method="get" action="/search" class="stack" id="search-filters">
+      <input type="hidden" name="filters" value="1">
+      <input type="hidden" name="month" value="{{ calendar.month }}">
+      <div class="row">
+        <label class="check"><input type="radio" name="view" value="today" {% if view == "today" %}checked{% endif %}> Today</label>
+        <label class="check"><input type="radio" name="view" value="day" {% if view == "day" %}checked{% endif %}> One day</label>
+        <label class="check"><input type="radio" name="view" value="period" {% if view == "period" %}checked{% endif %}> Period</label>
+        <label class="check"><input type="radio" name="view" value="all" {% if view == "all" %}checked{% endif %}> All time</label>
+      </div>
+      {% include "partials/search_calendar.html" %}
+      <div class="row">
+        <label>Day
+          <input type="date" name="day" value="{{ day }}">
+          {% for item in date_counts %}{% if item.date == day %} ({{ item.count }}){% endif %}{% endfor %}
+        </label>
+        <label>From
+          <input type="date" name="start" id="period-start" value="{{ start }}">
+        </label>
+        <label>To
+          <input type="date" name="end" id="period-end" value="{{ end }}">
+        </label>
+      </div>
+      <div>
+        <p class="muted">Directions to show</p>
+        {% for direction in directions %}
+          <label class="check">
+            <input type="checkbox" name="direction" value="{{ direction }}" {% if direction in selected_directions %}checked{% endif %}>
+            {{ direction }}
+          </label>
+        {% endfor %}
+      </div>
+      <label>Match band
+        <select name="band">
+          <option value="" {% if not band %}selected{% endif %}>All bands</option>
+          {% for key, label in band_labels.items() %}
+            <option value="{{ key }}" {% if band == key %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <label>Status
+        <select name="status">
+          <option value="all" {% if status == "all" %}selected{% endif %}>All statuses</option>
+          {% for key in application_statuses %}
+            <option value="{{ key }}" {% if status == key %}selected{% endif %}>{{ status_labels[key] }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button type="submit">Show saved searches</button>
+    </form>
+    {% if date_counts %}
+      <p class="muted">Dates with saved search entries</p>
+      <p>
+        {% for item in date_counts %}
+          <a href="/search?view=day&day={{ item.date }}&status={{ status }}">{{ item.date }} ({{ item.count }})</a>{% if not loop.last %} · {% endif %}
+        {% endfor %}
+      </p>
+    {% endif %}
+  </section>
+
+  <p class="muted" id="search-results-label">Showing {{ entries|length }} saved search {{ "entry" if entries|length == 1 else "entries" }}{% if view_label %} · {{ view_label }}{% endif %}.</p>
+
+  <div id="search-results">
+    {% if not entries %}
+      <section class="card" id="search-empty">
+        <p class="muted">No saved search entries for this view.</p>
+      </section>
+    {% endif %}
+
+    {% for entry in entries %}
+      {% include "partials/search_card.html" %}
+    {% endfor %}
+  </div>
+</div>

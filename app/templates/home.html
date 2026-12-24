@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Findajob · Home{% endblock %}
+{% block content %}
+  <section class="card">
+    <h1>Local job search desk</h1>
+    <p class="muted">Upload a CV, edit the JSON profile, then search stored vacancies for every saved direction.</p>
+    <div class="row">
+      <a class="button" href="/profile">Open profile</a>
+      <a class="button secondary" href="/coach">Open coach</a>
+      <a class="button secondary" href="/search">Open search</a>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Profile</h2>
+    {% if data.name %}
+      <p><b>{{ data.name }}</b> · {{ data.location.city }} {{ data.location.country }}</p>
+      <p class="muted">{{ data.skills | join(", ") if data.skills else "No skills yet" }}</p>
+    {% else %}
+      <p class="muted">No profile yet. Upload a PDF or DOCX on the Profile page.</p>
+    {% endif %}
+    <p class="muted">{{ llm_provider_label }}: {% if llm_enabled %}key loaded{% else %}not configured (raw text + editable profile blocks still work){% endif %}</p>
+  </section>
+{% endblock %}

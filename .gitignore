@@ -1,9 +1,12 @@
 # virtual environment
 .venv
 venv
+backend/venv
 
 # ignore python files
 __pycache__/
+*.pyc
+*.pyo
 
 # ignore crawler results
 *.jsonl
@@ -17,3 +20,7 @@ __pycache__/
 
 # Ignore macos files
 .DS_Store
+
+# Local MVP secrets and runtime data
+.env
+data/
