@@ -12,7 +12,6 @@ from app.config import settings
 from app.cv_schema import empty_profile, format_period, normalize_profile_dict
 from app.markdown_cv import render_markdown_html
 from app.db import get_db
-from app.models import APPLICATION_STATUSES
 from app.profile_blocks import PROFILE_BLOCKS, block_context, parse_block_form
 from app.services.coach import (
     QUESTION_TOTAL,
@@ -36,9 +35,10 @@ from app.services.coach_models import (
     save_coach_choice,
 )
 from app.services.extract import ExtractError
-from app.services.jobs import ingest_vacancies, list_jobs, set_application_status, status_counts
 from app.services.search import (
     BAND_LABELS,
+    calendar_month,
+    date_count_map,
     date_counts,
     list_entries,
     profile_directions,
@@ -160,23 +160,6 @@ def _coach_context(
     )
 
 
-def _jobs_context(request: Request, db: Session, message: str = "", status: str | None = None):
-    jobs = list_jobs(db, status=status)
-    template = "partials/job_list.html" if request.headers.get("HX-Request") else "jobs.html"
-    return templates.TemplateResponse(
-        request,
-        template,
-        {
-            "jobs": jobs,
-            "counts": status_counts(db),
-            "statuses": APPLICATION_STATUSES,
-            "message": message,
-            "active_status": status or "",
-            "ba_mode": settings.ba_fetch_mode,
-        },
-    )
-
-
 @router.get("/", response_class=HTMLResponse)
 def home(request: Request, db: Session = Depends(get_db)):
     profile = get_or_create_profile(db)
@@ -187,10 +170,8 @@ def home(request: Request, db: Session = Depends(get_db)):
         {
             "profile": profile,
             "data": data,
-            "counts": status_counts(db),
             "llm_enabled": settings.llm_enabled,
             "llm_provider_label": settings.llm_provider_label,
-            "job_total": sum(status_counts(db).values()),
         },
     )
 
@@ -381,6 +362,7 @@ def _search_params(request: Request) -> dict:
         "directions": selected,
         "band": str(request.query_params.get("band") or ""),
         "filters": str(request.query_params.get("filters") or "") == "1",
+        "month": str(request.query_params.get("month") or ""),
     }
 
 
@@ -419,11 +401,21 @@ def _search_context(
             "selected_directions": selected,
             "entries": entries,
             "date_counts": date_counts(db),
+            "calendar": calendar_month(
+                month=params["month"],
+                view=params["view"],
+                day=params["day"] or today_iso(),
+                start=params["start"],
+                end=params["end"],
+                counts=date_count_map(db),
+            ),
             "view": params["view"],
             "day": params["day"] or today_iso(),
             "start": params["start"],
             "end": params["end"],
+            "month": params["month"],
             "band": params["band"],
+            "filters_applied": params["filters"],
             "band_labels": BAND_LABELS,
             "view_label": view_label,
             "summary_model": settings.llm_model,
@@ -454,52 +446,3 @@ def search_run(request: Request, db: Session = Depends(get_db)):
     if request.headers.get("HX-Request"):
         return _search_context(request, db, message=message, errors=errors)
     return RedirectResponse(url="/search", status_code=303)
-
-
-@router.get("/jobs", response_class=HTMLResponse)
-def jobs_page(request: Request, db: Session = Depends(get_db), status: str | None = None):
-    return _jobs_context(request, db, status=status or None)
-
-
-@router.post("/jobs/fetch", response_class=HTMLResponse)
-def jobs_fetch(
-    request: Request,
-    db: Session = Depends(get_db),
-    query: str = Form(""),
-    location: str = Form(""),
-):
-    try:
-        created = ingest_vacancies(db, query=query, location=location)
-        message = f"Fetched BA stub vacancies. {created} new job(s) stored."
-    except NotImplementedError as exc:
-        message = str(exc)
-    if request.headers.get("HX-Request"):
-        return _jobs_context(request, db, message=message)
-    return RedirectResponse(url="/jobs", status_code=303)
-
-
-@router.post("/jobs/{job_id}/keep", response_class=HTMLResponse)
-def jobs_keep(request: Request, job_id: int, db: Session = Depends(get_db)):
-    set_application_status(db, job_id, "packet_ready")
-    return _jobs_context(request, db, message="Kept job and marked packet ready.")
-
-
-@router.post("/jobs/{job_id}/skip", response_class=HTMLResponse)
-def jobs_skip(request: Request, job_id: int, db: Session = Depends(get_db)):
-    set_application_status(db, job_id, "skipped")
-    return _jobs_context(request, db, message="Skipped job.")
-
-
-@router.post("/jobs/{job_id}/status", response_class=HTMLResponse)
-def jobs_status(
-    request: Request,
-    job_id: int,
-    db: Session = Depends(get_db),
-    status: str = Form(...),
-):
-    try:
-        set_application_status(db, job_id, status)
-        message = f"Status updated to {status}."
-    except ValueError as exc:
-        message = str(exc)
-    return _jobs_context(request, db, message=message)

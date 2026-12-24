@@ -41,8 +41,38 @@ def get_db() -> Generator[Session, None, None]:
         db.close()
 
 
+def _sqlite_columns(connection, table: str) -> set[str]:
+    rows = connection.exec_driver_sql(f"PRAGMA table_info({table})").fetchall()
+    return {str(row[1]) for row in rows}
+
+
+def _ensure_column(connection, table: str, column: str, spec: str) -> None:
+    if column not in _sqlite_columns(connection, table):
+        connection.exec_driver_sql(f"ALTER TABLE {table} ADD COLUMN {column} {spec}")
+
+
+def _migrate_sqlite() -> None:
+    with engine.begin() as connection:
+        tables = {
+            str(row[0])
+            for row in connection.exec_driver_sql(
+                "SELECT name FROM sqlite_master WHERE type='table'"
+            ).fetchall()
+        }
+        if "jobs" in tables:
+            _ensure_column(connection, "jobs", "country", "VARCHAR DEFAULT ''")
+            _ensure_column(connection, "jobs", "work_mode", "VARCHAR DEFAULT ''")
+            _ensure_column(connection, "jobs", "languages", "JSON DEFAULT '[]'")
+            _ensure_column(connection, "jobs", "experience_level", "VARCHAR DEFAULT ''")
+            _ensure_column(connection, "jobs", "industry", "VARCHAR DEFAULT ''")
+            _ensure_column(connection, "jobs", "skills", "JSON DEFAULT '[]'")
+        if "search_entries" in tables:
+            _ensure_column(connection, "search_entries", "job_id", "INTEGER")
+
+
 def init_db() -> None:
     from app import models  # noqa: F401
 
     _ensure_data_dirs()
     Base.metadata.create_all(bind=engine)
+    _migrate_sqlite()

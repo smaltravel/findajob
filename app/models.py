@@ -69,6 +69,12 @@ class Job(Base):
     url: Mapped[str] = mapped_column(String, default="")
     description: Mapped[str] = mapped_column(Text, default="")
     published_at: Mapped[str] = mapped_column(String, default="")
+    country: Mapped[str] = mapped_column(String, default="")
+    work_mode: Mapped[str] = mapped_column(String, default="")
+    languages: Mapped[list[Any]] = mapped_column(JSON, default=list)
+    experience_level: Mapped[str] = mapped_column(String, default="")
+    industry: Mapped[str] = mapped_column(String, default="")
+    skills: Mapped[list[Any]] = mapped_column(JSON, default=list)
     match_score: Mapped[float] = mapped_column(Float, default=0.0)
     match_notes: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime.datetime] = mapped_column(
@@ -78,6 +84,7 @@ class Job(Base):
     application: Mapped["Application"] = relationship(
         back_populates="job", uselist=False, cascade="all, delete-orphan"
     )
+    search_entries: Mapped[list["SearchEntry"]] = relationship(back_populates="job")
 
 
 class SearchEntry(Base):
@@ -95,9 +102,10 @@ class SearchEntry(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     searched_on: Mapped[str] = mapped_column(String, index=True)
     direction: Mapped[str] = mapped_column(String, default="", index=True)
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id"), index=True)
     source: Mapped[str] = mapped_column(String, default="ba")
     external_id: Mapped[str] = mapped_column(String, index=True)
-    title: Mapped[str] = mapped_column(String)
+    title: Mapped[str] = mapped_column(String, default="")
     employer: Mapped[str] = mapped_column(String, default="")
     location: Mapped[str] = mapped_column(String, default="")
     url: Mapped[str] = mapped_column(String, default="")
@@ -111,6 +119,8 @@ class SearchEntry(Base):
     created_at: Mapped[datetime.datetime] = mapped_column(
         DateTime, default=datetime.datetime.utcnow
     )
+
+    job: Mapped[Job | None] = relationship(back_populates="search_entries")
 
 
 class Application(Base):

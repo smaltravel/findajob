@@ -16,29 +16,31 @@
     <form method="post" action="/search/run" hx-post="/search/run" hx-target="#search-board" hx-swap="outerHTML">
       <button type="submit">Search all profile directions</button>
     </form>
-    <p class="muted">Summaries use the free environment model <code>{{ summary_model }}</code>. If that call fails, the source snippet is shown.</p>
+    <p class="muted">Found vacancies are stored in the local database. Summaries use the free environment model <code>{{ summary_model }}</code>. If that call fails, the source snippet is shown.</p>
   </section>
 
   <section class="card">
     <h2>Saved searches</h2>
-    <form method="get" action="/search" class="stack">
+    <form method="get" action="/search" class="stack" id="search-filters">
       <input type="hidden" name="filters" value="1">
+      <input type="hidden" name="month" value="{{ calendar.month }}">
       <div class="row">
         <label class="check"><input type="radio" name="view" value="today" {% if view == "today" %}checked{% endif %}> Today</label>
         <label class="check"><input type="radio" name="view" value="day" {% if view == "day" %}checked{% endif %}> One day</label>
         <label class="check"><input type="radio" name="view" value="period" {% if view == "period" %}checked{% endif %}> Period</label>
         <label class="check"><input type="radio" name="view" value="all" {% if view == "all" %}checked{% endif %}> All time</label>
       </div>
+      {% include "partials/search_calendar.html" %}
       <div class="row">
         <label>Day
           <input type="date" name="day" value="{{ day }}">
           {% for item in date_counts %}{% if item.date == day %} ({{ item.count }}){% endif %}{% endfor %}
         </label>
         <label>From
-          <input type="date" name="start" value="{{ start }}">
+          <input type="date" name="start" id="period-start" value="{{ start }}">
         </label>
         <label>To
-          <input type="date" name="end" value="{{ end }}">
+          <input type="date" name="end" id="period-end" value="{{ end }}">
         </label>
       </div>
       <div>
@@ -79,12 +81,13 @@
   {% endif %}
 
   {% for entry in entries %}
+    {% set vacancy = entry.job %}
     <article class="card job">
       <div class="row" style="justify-content:space-between">
-        <h3>{{ entry.title }}</h3>
+        <h3>{{ vacancy.title }}</h3>
         <span class="score">{{ "%.0f"|format(entry.match_score) }}%</span>
       </div>
-      <p class="muted">{{ entry.employer }} · {{ entry.location }} · {{ entry.published_at }} · {{ entry.searched_on }}</p>
+      <p class="muted">{{ vacancy.employer }} · {{ vacancy.location }} · {{ vacancy.published_at }} · {{ entry.searched_on }}</p>
       <p>
         <span class="pill">{{ entry.direction }}</span>
         <span class="pill">{{ entry.match_band }}</span>
@@ -92,7 +95,7 @@
       </p>
       <p>{{ entry.summary }}</p>
       <p class="muted">{{ entry.match_notes }}</p>
-      {% if entry.url %}<p><a href="{{ entry.url }}" target="_blank" rel="noreferrer">BA listing</a></p>{% endif %}
+      {% if vacancy.url %}<p><a href="{{ vacancy.url }}" target="_blank" rel="noreferrer">BA listing</a></p>{% endif %}
     </article>
   {% endfor %}
 </div>

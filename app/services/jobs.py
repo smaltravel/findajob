@@ -1,85 +1,40 @@
 from __future__ import annotations
 
-from sqlalchemy.orm import Session, joinedload
+from typing import Any
 
-from app.models import APPLICATION_STATUSES, Application, Job
-from app.services.ba_fetch import fetch_vacancies
-from app.services.matching import local_match
-from app.services.profile import load_profile_dict
+from sqlalchemy.orm import Session
 
-
-def list_jobs(db: Session, status: str | None = None) -> list[Job]:
-    query = db.query(Job).options(joinedload(Job.application)).order_by(Job.match_score.desc(), Job.id.desc())
-    jobs = query.all()
-    if status:
-        jobs = [job for job in jobs if job.application and job.application.status == status]
-    return jobs
+from app.models import Job
+from app.services.ba_fetch import Vacancy
 
 
-def get_job(db: Session, job_id: int) -> Job | None:
-    return (
+def upsert_vacancy(db: Session, vacancy: Vacancy | dict[str, Any]) -> Job:
+    """Store a found vacancy in the jobs table and return the saved row."""
+    if isinstance(vacancy, Vacancy):
+        payload = vacancy.as_dict()
+    else:
+        payload = vacancy
+    source = str(payload.get("source") or "ba")
+    external_id = str(payload.get("external_id") or "")
+    job = (
         db.query(Job)
-        .options(joinedload(Job.application))
-        .filter(Job.id == job_id)
+        .filter(Job.source == source, Job.external_id == external_id)
         .first()
     )
-
-
-def ingest_vacancies(db: Session, query: str = "", location: str = "", limit: int = 20) -> int:
-    profile = load_profile_dict(db)
-    created = 0
-    for vacancy in fetch_vacancies(query=query, location=location, limit=limit):
-        existing = (
-            db.query(Job)
-            .filter(Job.source == vacancy.source, Job.external_id == vacancy.external_id)
-            .first()
-        )
-        if existing:
-            job = existing
-        else:
-            job = Job(
-                external_id=vacancy.external_id,
-                source=vacancy.source,
-                title=vacancy.title,
-                employer=vacancy.employer,
-                location=vacancy.location,
-                url=vacancy.url,
-                description=vacancy.description,
-                published_at=vacancy.published_at,
-            )
-            db.add(job)
-            db.flush()
-            db.add(Application(job_id=job.id, status="new"))
-            created += 1
-
-        payload = vacancy.as_dict()
-        score, notes = local_match(profile, payload)
-        job.match_score = score
-        job.match_notes = notes
-
-    db.commit()
-    return created
-
-
-def set_application_status(db: Session, job_id: int, status: str) -> Application | None:
-    if status not in APPLICATION_STATUSES:
-        raise ValueError(f"Unknown status: {status}")
-    job = get_job(db, job_id)
-    if not job:
-        return None
-    if not job.application:
-        job.application = Application(job_id=job.id, status=status)
-        db.add(job.application)
-    else:
-        job.application.status = status
-    db.commit()
-    db.refresh(job)
-    return job.application
-
-
-def status_counts(db: Session) -> dict[str, int]:
-    counts = {status: 0 for status in APPLICATION_STATUSES}
-    for application in db.query(Application).all():
-        if application.status in counts:
-            counts[application.status] += 1
-    return counts
+    if job is None:
+        job = Job(source=source, external_id=external_id, title=str(payload.get("title") or ""))
+        db.add(job)
+        db.flush()
+    job.title = str(payload.get("title") or "")
+    job.employer = str(payload.get("employer") or "")
+    job.location = str(payload.get("location") or "")
+    job.url = str(payload.get("url") or "")
+    job.description = str(payload.get("description") or "")
+    job.published_at = str(payload.get("published_at") or "")
+    job.country = str(payload.get("country") or "")
+    job.work_mode = str(payload.get("work_mode") or "")
+    job.languages = list(payload.get("languages") or [])
+    job.experience_level = str(payload.get("experience_level") or "")
+    job.industry = str(payload.get("industry") or "")
+    job.skills = list(payload.get("skills") or [])
+    return job

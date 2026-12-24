@@ -72,12 +72,12 @@ def vacancy_fields(job: Job | dict[str, Any]) -> dict[str, Any]:
             "employer": job.employer or "",
             "location": job.location or "",
             "description": job.description or "",
-            "country": "",
-            "work_mode": "",
-            "languages": [],
-            "experience_level": "",
-            "industry": "",
-            "skills": [],
+            "country": job.country or "",
+            "work_mode": job.work_mode or "",
+            "languages": _as_list(job.languages),
+            "experience_level": job.experience_level or "",
+            "industry": job.industry or "",
+            "skills": _as_list(job.skills),
             "direction": "",
         }
     return {

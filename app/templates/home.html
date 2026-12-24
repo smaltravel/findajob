@@ -3,12 +3,11 @@
 {% block content %}
   <section class="card">
     <h1>Local job search desk</h1>
-    <p class="muted">Upload a CV, edit the JSON profile, fetch sample BA vacancies, then keep or skip. Apply remains a human step.</p>
+    <p class="muted">Upload a CV, edit the JSON profile, then search stored vacancies for every saved direction.</p>
     <div class="row">
       <a class="button" href="/profile">Open profile</a>
       <a class="button secondary" href="/coach">Open coach</a>
       <a class="button secondary" href="/search">Open search</a>
-      <a class="button secondary" href="/jobs">Open shortlist</a>
     </div>
   </section>
 
@@ -21,15 +20,5 @@
       <p class="muted">No profile yet. Upload a PDF or DOCX on the Profile page.</p>
     {% endif %}
     <p class="muted">{{ llm_provider_label }}: {% if llm_enabled %}key loaded{% else %}not configured (raw text + editable profile blocks still work){% endif %}</p>
-  </section>
-
-  <section class="card">
-    <h2>Tracker</h2>
-    <div class="stats">
-      {% for status, count in counts.items() %}
-        <div class="stat"><b>{{ count }}</b>{{ status }}</div>
-      {% endfor %}
-    </div>
-    <p class="muted">{{ job_total }} jobs in the local SQLite database.</p>
   </section>
 {% endblock %}

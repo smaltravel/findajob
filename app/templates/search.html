@@ -5,3 +5,43 @@
   <p class="muted">Search every vacancy-search direction stored on the profile. Match scores use only your profile metrics. BA fetch is a {{ ba_mode }} stub in this slice: live Jobbörse search is not wired, and the page saves whatever the current source can return.</p>
   {% include "partials/search_board.html" %}
 {% endblock %}
+{% block scripts %}
+<script>
+(function () {
+  function periodSelected() {
+    var checked = document.querySelector('#search-filters input[name="view"][value="period"]');
+    return checked && checked.checked;
+  }
+  function markRange(start, end) {
+    document.querySelectorAll("[data-cal-day]").forEach(function (cell) {
+      var iso = cell.getAttribute("data-cal-day");
+      cell.classList.remove("in-range", "range-start", "range-end");
+      if (!start) return;
+      var from = start;
+      var to = end || start;
+      if (to < from) { var swap = from; from = to; to = swap; }
+      if (iso >= from && iso <= to) cell.classList.add("in-range");
+      if (iso === from) cell.classList.add("range-start");
+      if (iso === to) cell.classList.add("range-end");
+    });
+  }
+  document.addEventListener("click", function (event) {
+    var cell = event.target.closest("[data-cal-day]");
+    if (!cell || !periodSelected()) return;
+    event.preventDefault();
+    var iso = cell.getAttribute("data-cal-day");
+    var startInput = document.getElementById("period-start");
+    var endInput = document.getElementById("period-end");
+    if (!startInput || !endInput) return;
+    if (!startInput.value || (startInput.value && endInput.value)) {
+      startInput.value = iso;
+      endInput.value = "";
+      markRange(iso, "");
+      return;
+    }
+    endInput.value = iso;
+    markRange(startInput.value, endInput.value);
+  });
+})();
+</script>
+{% endblock %}

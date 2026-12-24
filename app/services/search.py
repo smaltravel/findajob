@@ -1,15 +1,17 @@
 from __future__ import annotations
 
-from datetime import date, datetime
+import calendar
+from datetime import date, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import func
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.config import settings
 from app.cv_schema import normalize_profile_dict
-from app.models import SearchEntry
+from app.models import Job, SearchEntry
 from app.services.ba_fetch import fetch_vacancies
+from app.services.jobs import upsert_vacancy
 from app.services.matching import local_match, match_band, summarize_vacancy, vacancy_snippet
 from app.services.profile import load_profile_dict
 
@@ -25,6 +27,7 @@ BAND_LABELS = {
     "average": "Over 50 to 75 · average",
     "low": "Over 0 to 50 · low",
 }
+WEEKDAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
 
 
 def today_iso() -> str:
@@ -41,14 +44,61 @@ def parse_iso_date(value: str) -> str:
         return ""
 
 
+def parse_month(value: str) -> date:
+    text = (value or "").strip()
+    try:
+        year_text, month_text = text.split("-", 1)
+        return date(int(year_text), int(month_text), 1)
+    except (TypeError, ValueError):
+        today = date.today()
+        return date(today.year, today.month, 1)
+
+
 def profile_directions(db: Session) -> list[str]:
     profile = normalize_profile_dict(load_profile_dict(db))
     return [item for item in profile.get("search_directions") or [] if str(item).strip()]
 
 
+def ensure_search_vacancies(db: Session) -> None:
+    """Keep search rows tied to stored vacancies in the jobs table."""
+    changed = False
+    for entry in db.query(SearchEntry).all():
+        job = entry.job
+        if job is None and entry.job_id:
+            job = db.query(Job).filter(Job.id == entry.job_id).first()
+        if job is None:
+            job = (
+                db.query(Job)
+                .filter(Job.source == entry.source, Job.external_id == entry.external_id)
+                .first()
+            )
+        if job is None:
+            job = upsert_vacancy(
+                db,
+                {
+                    "source": entry.source,
+                    "external_id": entry.external_id,
+                    "title": entry.title,
+                    "employer": entry.employer,
+                    "location": entry.location,
+                    "url": entry.url,
+                    "description": entry.description,
+                    "published_at": entry.published_at,
+                },
+            )
+            changed = True
+        if entry.job_id != job.id:
+            entry.job_id = job.id
+            changed = True
+    if changed:
+        db.commit()
+
+
 def date_counts(db: Session) -> list[dict[str, Any]]:
+    ensure_search_vacancies(db)
     rows = (
         db.query(SearchEntry.searched_on, func.count(SearchEntry.id))
+        .join(Job, SearchEntry.job_id == Job.id)
         .group_by(SearchEntry.searched_on)
         .order_by(SearchEntry.searched_on.desc())
         .all()
@@ -58,6 +108,10 @@ def date_counts(db: Session) -> list[dict[str, Any]]:
         for searched_on, count in rows
         if searched_on and int(count) > 0
     ]
+
+
+def date_count_map(db: Session) -> dict[str, int]:
+    return {item["date"]: item["count"] for item in date_counts(db)}
 
 
 def _apply_band_filter(query, band: str):
@@ -81,7 +135,12 @@ def list_entries(
     directions: list[str] | None = None,
     band: str = "",
 ) -> list[SearchEntry]:
-    query = db.query(SearchEntry)
+    ensure_search_vacancies(db)
+    query = (
+        db.query(SearchEntry)
+        .options(joinedload(SearchEntry.job))
+        .join(Job, SearchEntry.job_id == Job.id)
+    )
     chosen_view = view if view in {"today", "day", "period", "all"} else "today"
     if chosen_view == "today":
         query = query.filter(SearchEntry.searched_on == today_iso())
@@ -107,6 +166,85 @@ def list_entries(
     ).all()
 
 
+def _shift_month(month_start: date, delta: int) -> date:
+    month_index = month_start.month - 1 + delta
+    year = month_start.year + month_index // 12
+    month = month_index % 12 + 1
+    return date(year, month, 1)
+
+
+def calendar_month(
+    *,
+    month: str = "",
+    view: str = "today",
+    day: str = "",
+    start: str = "",
+    end: str = "",
+    counts: dict[str, int] | None = None,
+) -> dict[str, Any]:
+    counts = counts or {}
+    focus = parse_month(month) if month else None
+    if focus is None:
+        if view == "period" and parse_iso_date(start):
+            focus = date.fromisoformat(parse_iso_date(start)).replace(day=1)
+        elif view == "day" and parse_iso_date(day):
+            focus = date.fromisoformat(parse_iso_date(day)).replace(day=1)
+        else:
+            today = date.today()
+            focus = date(today.year, today.month, 1)
+
+    range_start = parse_iso_date(start) if view == "period" else ""
+    range_end = parse_iso_date(end) if view == "period" else ""
+    if range_start and range_end and range_end < range_start:
+        range_start, range_end = range_end, range_start
+    selected_day = ""
+    if view == "today":
+        selected_day = today_iso()
+    elif view == "day":
+        selected_day = parse_iso_date(day) or today_iso()
+
+    weeks: list[list[dict[str, Any]]] = []
+    first_weekday, days_in_month = calendar.monthrange(focus.year, focus.month)
+    cursor = focus - timedelta(days=first_weekday)
+    for _week in range(6):
+        week: list[dict[str, Any]] = []
+        for _day in range(7):
+            iso = cursor.isoformat()
+            in_month = cursor.month == focus.month
+            in_range = bool(range_start and range_end and range_start <= iso <= range_end)
+            count = int(counts.get(iso) or 0)
+            week.append(
+                {
+                    "iso": iso,
+                    "day": cursor.day,
+                    "in_month": in_month,
+                    "count": count if count > 0 else 0,
+                    "in_range": in_range,
+                    "range_start": bool(range_start and iso == range_start),
+                    "range_end": bool(range_end and iso == range_end),
+                    "selected": iso == selected_day,
+                    "today": iso == today_iso(),
+                }
+            )
+            cursor += timedelta(days=1)
+        weeks.append(week)
+        if cursor.month != focus.month and cursor > focus:
+            break
+
+    prev_month = _shift_month(focus, -1)
+    next_month = _shift_month(focus, 1)
+    return {
+        "label": focus.strftime("%B %Y"),
+        "month": focus.strftime("%Y-%m"),
+        "prev_month": prev_month.strftime("%Y-%m"),
+        "next_month": next_month.strftime("%Y-%m"),
+        "weekdays": WEEKDAYS,
+        "weeks": weeks,
+        "range_start": range_start,
+        "range_end": range_end,
+    }
+
+
 def run_search(db: Session) -> tuple[int, str]:
     profile = normalize_profile_dict(load_profile_dict(db))
     directions = [item for item in profile.get("search_directions") or [] if str(item).strip()]
@@ -122,6 +260,7 @@ def run_search(db: Session) -> tuple[int, str]:
     for direction in directions:
         vacancies = fetch_vacancies(query=direction, location="", limit=50)
         for vacancy in vacancies:
+            job = upsert_vacancy(db, vacancy)
             payload = vacancy.as_dict()
             payload["direction"] = direction
             score, notes = local_match(profile, payload)
@@ -142,8 +281,10 @@ def run_search(db: Session) -> tuple[int, str]:
                     direction=direction,
                     source=vacancy.source,
                     external_id=vacancy.external_id,
+                    title=vacancy.title,
                 )
                 db.add(existing)
+            existing.job_id = job.id
             existing.title = vacancy.title
             existing.employer = vacancy.employer
             existing.location = vacancy.location
