@@ -36,6 +36,7 @@ from app.services.coach_models import (
     save_coach_choice,
 )
 from app.services.extract import ExtractError
+from app.services.ba_fetch import BAFetchError
 from app.services.search import (
     BAND_LABELS,
     calendar_month,
@@ -471,6 +472,8 @@ def _search_stream():
         yield json.dumps({"type": "error", "message": str(exc)}) + "\n"
     except NotImplementedError as exc:
         yield json.dumps({"type": "error", "message": str(exc)}) + "\n"
+    except BAFetchError as exc:
+        yield json.dumps({"type": "error", "message": str(exc)}) + "\n"
     finally:
         db.close()
 
@@ -490,7 +493,7 @@ def search_run(request: Request, db: Session = Depends(get_db)):
     except ValueError as exc:
         message = ""
         errors = [str(exc)]
-    except NotImplementedError as exc:
+    except (NotImplementedError, BAFetchError) as exc:
         message = str(exc)
         errors = []
     if request.headers.get("HX-Request"):

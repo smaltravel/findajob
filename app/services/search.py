@@ -10,9 +10,14 @@ from sqlalchemy.orm import Session, joinedload
 from app.config import settings
 from app.cv_schema import normalize_profile_dict
 from app.models import Job, SearchEntry
-from app.services.ba_fetch import fetch_vacancies
+from app.services.ba_fetch import BAFetchError, Vacancy, iter_vacancies
 from app.services.jobs import upsert_vacancy
-from app.services.matching import local_match_details, match_band, summarize_vacancy, vacancy_snippet
+from app.services.matching import (
+    local_match_details,
+    match_band,
+    normalize_vacancy_fields,
+    vacancy_snippet,
+)
 from app.services.profile import load_profile_dict
 
 BAND_RANGES = {
@@ -246,9 +251,9 @@ def calendar_month(
 
 
 def ba_search_note() -> str:
-    if settings.ba_fetch_mode != "live":
-        return "Live BA fetch is not wired. Saved fixture vacancies for each profile search direction."
-    return "Saved live BA vacancies for each profile search direction."
+    if settings.ba_fetch_mode == "fixture":
+        return "Saved fixture vacancies for each profile search direction."
+    return "Saved live Agentur für Arbeit vacancies for each profile search direction."
 
 
 def iter_search(db: Session):
@@ -258,16 +263,35 @@ def iter_search(db: Session):
     if not directions:
         raise ValueError("Store at least one search direction on the profile before searching.")
     searched_on = today_iso()
+    location = str((profile.get("location") or {}).get("city") or "").strip()
     for direction in directions:
-        vacancies = fetch_vacancies(query=direction, location="", limit=50)
-        for vacancy in vacancies:
-            job = upsert_vacancy(db, vacancy)
-            payload = vacancy.as_dict()
+        for vacancy in iter_vacancies(query=direction, location=location, limit=10):
+            extracted = vacancy.as_dict()
+            extracted["raw"] = dict(vacancy.raw or {})
+            payload, summary, summary_source = normalize_vacancy_fields(extracted)
             payload["direction"] = direction
+            payload["external_id"] = vacancy.external_id
+            payload["source"] = vacancy.source
+            stored = Vacancy(
+                external_id=vacancy.external_id,
+                title=str(payload.get("title") or vacancy.title),
+                employer=str(payload.get("employer") or vacancy.employer),
+                location=str(payload.get("location") or vacancy.location),
+                url=str(payload.get("url") or vacancy.url),
+                description=str(payload.get("description") or vacancy.description),
+                published_at=str(payload.get("published_at") or vacancy.published_at),
+                source=vacancy.source,
+                country=str(payload.get("country") or vacancy.country),
+                work_mode=str(payload.get("work_mode") or vacancy.work_mode),
+                languages=list(payload.get("languages") or []),
+                experience_level=str(payload.get("experience_level") or ""),
+                industry=str(payload.get("industry") or vacancy.industry),
+                skills=list(payload.get("skills") or []),
+            )
+            job = upsert_vacancy(db, stored)
             details = local_match_details(profile, payload)
             score = float(details["score"])
             notes = str(details["notes"])
-            summary, summary_source = summarize_vacancy(payload)
             existing = (
                 db.query(SearchEntry)
                 .filter(
@@ -282,18 +306,18 @@ def iter_search(db: Session):
                 existing = SearchEntry(
                     searched_on=searched_on,
                     direction=direction,
-                    source=vacancy.source,
-                    external_id=vacancy.external_id,
-                    title=vacancy.title,
+                    source=stored.source,
+                    external_id=stored.external_id,
+                    title=stored.title,
                 )
                 db.add(existing)
             existing.job_id = job.id
-            existing.title = vacancy.title
-            existing.employer = vacancy.employer
-            existing.location = vacancy.location
-            existing.url = vacancy.url
-            existing.description = vacancy.description
-            existing.published_at = vacancy.published_at
+            existing.title = stored.title
+            existing.employer = stored.employer
+            existing.location = stored.location
+            existing.url = stored.url
+            existing.description = stored.description
+            existing.published_at = stored.published_at
             existing.match_score = score
             existing.match_notes = notes
             existing.match_parts = list(details.get("parts") or [])

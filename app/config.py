@@ -32,7 +32,7 @@ class Settings(BaseSettings):
     data_dir: Path = Field(default=REPO_ROOT / "data", alias="FINDAJOB_DATA_DIR")
     host: str = Field(default="127.0.0.1", alias="FINDAJOB_HOST")
     port: int = Field(default=8000, alias="FINDAJOB_PORT")
-    ba_fetch_mode: str = Field(default="fixture", alias="BA_FETCH_MODE")
+    ba_fetch_mode: str = Field(default="live", alias="BA_FETCH_MODE")
 
     @field_validator("data_dir", mode="before")
     @classmethod

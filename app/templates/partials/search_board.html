@@ -16,7 +16,7 @@
     <form method="post" action="/search/run" id="search-run">
       <button type="submit">Search all profile directions</button>
     </form>
-    <p class="muted" id="search-live-status">Found vacancies are stored in the local database. Summaries use the free environment model <code>{{ summary_model }}</code>. If that call fails, the source snippet is shown.</p>
+    <p class="muted" id="search-live-status">Found vacancies are stored in the local database. Each result is normalized and summarized with the free environment model <code>{{ summary_model }}</code>. If a model call fails, the extracted vacancy text is kept.</p>
   </section>
 
   <section class="card">

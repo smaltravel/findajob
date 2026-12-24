@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import re
+import time
 from typing import Any
 
 from app.config import settings
@@ -384,6 +386,126 @@ def local_match(profile_data: dict[str, Any], job: Job | dict[str, Any]) -> tupl
     """Score a vacancy using only this user's profile metrics and the agreed weights."""
     details = local_match_details(profile_data, job)
     return float(details["score"]), str(details["notes"])
+
+
+def _clean_level(value: str) -> str:
+    text = (value or "").strip().lower()
+    if text in LEVEL_RANK:
+        return text
+    aliases = {
+        "entry": "junior",
+        "entry-level": "junior",
+        "entry level": "junior",
+        "berufseinsteiger": "junior",
+        "professional": "mid",
+        "experienced": "mid",
+        "sr": "senior",
+        "sr.": "senior",
+        "principal": "lead",
+        "head": "lead",
+    }
+    return aliases.get(text, "")
+
+
+def _clean_mode(value: str) -> str:
+    text = (value or "").strip().lower().replace("_", "-")
+    aliases = {
+        "remote": "remote",
+        "homeoffice": "remote",
+        "home-office": "remote",
+        "home office": "remote",
+        "hybrid": "hybrid",
+        "teilweise homeoffice": "hybrid",
+        "onsite": "onsite",
+        "on-site": "onsite",
+        "vor ort": "onsite",
+        "office": "onsite",
+    }
+    return aliases.get(text, "")
+
+
+def _vacancy_llm_json(vacancy: dict[str, Any], extracted: dict[str, Any]) -> dict[str, Any]:
+    raw = vacancy.get("raw") if isinstance(vacancy.get("raw"), dict) else {}
+    last_error: Exception | None = None
+    for attempt in range(4):
+        try:
+            return complete_json(
+                system_prompt=(
+                    "Normalize one Agentur für Arbeit vacancy for algorithmic matching and write a short summary. "
+                    "Use only the provided extracted vacancy data. Do not invent requirements. "
+                    "Return JSON with keys: title, employer, location, country, work_mode, "
+                    "languages, skills, experience_level, industry, description, url, summary. "
+                    "work_mode must be remote, hybrid, onsite, or empty. "
+                    "experience_level must be junior, mid, senior, lead, or empty. "
+                    "languages is a list of required languages only. "
+                    "skills is a short list of required skills named in the vacancy. "
+                    "summary is one or two sentences. Keep the vacancy URL unchanged."
+                ),
+                user_prompt=json.dumps(
+                    {
+                        "title": extracted.get("title"),
+                        "employer": extracted.get("employer"),
+                        "location": extracted.get("location"),
+                        "country": extracted.get("country"),
+                        "work_mode": extracted.get("work_mode"),
+                        "industry": extracted.get("industry"),
+                        "description": (extracted.get("description") or "")[:5000],
+                        "url": extracted.get("url"),
+                        "raw": raw,
+                    },
+                    ensure_ascii=False,
+                ),
+                temperature=0.1,
+            )
+        except LlmError as exc:
+            last_error = exc
+            if "429" not in str(exc) or attempt == 3:
+                raise
+            time.sleep(8 * (attempt + 1))
+    raise last_error or LlmError("Vacancy normalize failed")
+
+
+def normalize_vacancy_fields(vacancy: dict[str, Any]) -> tuple[dict[str, Any], str, str]:
+    """Normalize extracted BA fields and summarize with the free env model only."""
+    extracted = vacancy_fields(vacancy)
+    extracted["url"] = str(vacancy.get("url") or "")
+    extracted["external_id"] = str(vacancy.get("external_id") or "")
+    extracted["published_at"] = str(vacancy.get("published_at") or "")
+    extracted["source"] = str(vacancy.get("source") or "ba")
+    snippet = vacancy_snippet(extracted.get("description") or "")
+    if not settings.llm_enabled:
+        return extracted, snippet, "snippet"
+    try:
+        parsed = _vacancy_llm_json(vacancy, extracted)
+    except (LlmError, TypeError, ValueError):
+        return extracted, snippet, "snippet"
+
+    normalized = dict(extracted)
+    for key in ("title", "employer", "location", "country", "industry", "description"):
+        value = str(parsed.get(key) or "").strip()
+        if value:
+            normalized[key] = value
+    mode = _clean_mode(str(parsed.get("work_mode") or ""))
+    if mode:
+        normalized["work_mode"] = mode
+    level = _clean_level(str(parsed.get("experience_level") or ""))
+    if level:
+        normalized["experience_level"] = level
+    languages = _as_list(parsed.get("languages"))
+    if languages:
+        normalized["languages"] = languages
+    skills = _as_list(parsed.get("skills"))
+    if skills:
+        normalized["skills"] = skills[:12]
+    url = str(parsed.get("url") or "").strip()
+    if url.startswith("http"):
+        normalized["url"] = url
+    elif extracted.get("url"):
+        normalized["url"] = extracted["url"]
+    summary = str(parsed.get("summary") or "").strip()
+    if summary:
+        return normalized, summary, "model"
+    return normalized, snippet, "snippet"
 
 
 def vacancy_snippet(description: str, limit: int = 280) -> str:
