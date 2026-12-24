@@ -126,5 +126,21 @@
     "description": "Onsite Data Analyst in Wien. SQL and Python. German required. Work in Austria only.",
     "published_at": "2026-12-15",
     "source": "ba"
+  },
+  {
+    "external_id": "BA-10009",
+    "title": "Reporting Clerk",
+    "employer": "Elbe Retail",
+    "location": "Hamburg",
+    "country": "Germany",
+    "work_mode": "onsite",
+    "languages": ["English"],
+    "experience_level": "lead",
+    "industry": "retail",
+    "skills": ["SAP"],
+    "url": "https://www.arbeitsagentur.de/jobsuche/jobdetail/BA-10009",
+    "description": "Clerical support for the Data Analyst reporting desk. File paper reports. SAP only. Lead role in Hamburg.",
+    "published_at": "2026-12-16",
+    "source": "ba"
   }
 ]

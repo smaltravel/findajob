@@ -13,17 +13,17 @@ from app.services.ba_fetch import fetch_vacancies
 from app.services.matching import local_match, match_band, summarize_vacancy, vacancy_snippet
 from app.services.profile import load_profile_dict
 
-BAND_FILTERS = {
-    "complete": 90.0,
-    "suitable": 75.0,
-    "average": 50.0,
-    "low": 0.0,
+BAND_RANGES = {
+    "complete": (90.0, None),
+    "suitable": (75.0, 90.0),
+    "average": (50.0, 75.0),
+    "low": (0.0, 50.0),
 }
 BAND_LABELS = {
     "complete": "Over 90 · complete",
-    "suitable": "Over 75 · most suitable",
-    "average": "Over 50 · average",
-    "low": "Over 0 · low",
+    "suitable": "Over 75 to 90 · most suitable",
+    "average": "Over 50 to 75 · average",
+    "low": "Over 0 to 50 · low",
 }
 
 
@@ -60,10 +60,15 @@ def date_counts(db: Session) -> list[dict[str, Any]]:
     ]
 
 
-def _band_min(band: str) -> float | None:
-    if band in BAND_FILTERS:
-        return BAND_FILTERS[band]
-    return None
+def _apply_band_filter(query, band: str):
+    bounds = BAND_RANGES.get(band)
+    if not bounds:
+        return query
+    minimum, maximum = bounds
+    query = query.filter(SearchEntry.match_score > minimum)
+    if maximum is not None:
+        query = query.filter(SearchEntry.match_score <= maximum)
+    return query
 
 
 def list_entries(
@@ -94,9 +99,7 @@ def list_entries(
         if not directions:
             return []
         query = query.filter(SearchEntry.direction.in_(directions))
-    minimum = _band_min(band)
-    if minimum is not None:
-        query = query.filter(SearchEntry.match_score > minimum)
+    query = _apply_band_filter(query, band)
     return query.order_by(
         SearchEntry.searched_on.desc(),
         SearchEntry.match_score.desc(),
