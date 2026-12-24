@@ -13,10 +13,10 @@
         <span class="muted">none stored</span>
       {% endif %}
     </p>
-    <form method="post" action="/search/run" hx-post="/search/run" hx-target="#search-board" hx-swap="outerHTML">
+    <form method="post" action="/search/run" id="search-run">
       <button type="submit">Search all profile directions</button>
     </form>
-    <p class="muted">Found vacancies are stored in the local database. Summaries use the free environment model <code>{{ summary_model }}</code>. If that call fails, the source snippet is shown.</p>
+    <p class="muted" id="search-live-status">Found vacancies are stored in the local database. Summaries use the free environment model <code>{{ summary_model }}</code>. If that call fails, the source snippet is shown.</p>
   </section>
 
   <section class="card">
@@ -72,30 +72,17 @@
     {% endif %}
   </section>
 
-  <p class="muted">Showing {{ entries|length }} saved search {{ "entry" if entries|length == 1 else "entries" }}{% if view_label %} · {{ view_label }}{% endif %}.</p>
+  <p class="muted" id="search-results-label">Showing {{ entries|length }} saved search {{ "entry" if entries|length == 1 else "entries" }}{% if view_label %} · {{ view_label }}{% endif %}.</p>
 
-  {% if not entries %}
-    <section class="card">
-      <p class="muted">No saved search entries for this view.</p>
-    </section>
-  {% endif %}
+  <div id="search-results">
+    {% if not entries %}
+      <section class="card" id="search-empty">
+        <p class="muted">No saved search entries for this view.</p>
+      </section>
+    {% endif %}
 
-  {% for entry in entries %}
-    {% set vacancy = entry.job %}
-    <article class="card job">
-      <div class="row" style="justify-content:space-between">
-        <h3>{{ vacancy.title }}</h3>
-        <span class="score">{{ "%.0f"|format(entry.match_score) }}%</span>
-      </div>
-      <p class="muted">{{ vacancy.employer }} · {{ vacancy.location }} · {{ vacancy.published_at }} · {{ entry.searched_on }}</p>
-      <p>
-        <span class="pill">{{ entry.direction }}</span>
-        <span class="pill">{{ entry.match_band }}</span>
-        {% if entry.summary_source == "model" %}<span class="pill">summary</span>{% else %}<span class="pill">snippet</span>{% endif %}
-      </p>
-      <p>{{ entry.summary }}</p>
-      <p class="muted">{{ entry.match_notes }}</p>
-      {% if vacancy.url %}<p><a href="{{ vacancy.url }}" target="_blank" rel="noreferrer">BA listing</a></p>{% endif %}
-    </article>
-  {% endfor %}
+    {% for entry in entries %}
+      {% include "partials/search_card.html" %}
+    {% endfor %}
+  </div>
 </div>

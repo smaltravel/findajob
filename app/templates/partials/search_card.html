@@ -1,0 +1,44 @@
+{% set vacancy = entry.job %}
+<article class="job-card" data-entry-id="{{ entry.id }}">
+  <header class="job-card-head">
+    <div>
+      <h3>{{ vacancy.title }}</h3>
+      <p class="job-card-subtitle">{{ vacancy.employer }}</p>
+    </div>
+    <div
+      class="fit-icon"
+      tabindex="0"
+      style="--fit-hue: {{ entry.match_score|fit_hue }}"
+      aria-label="Job fit {{ '%.0f'|format(entry.match_score) }} percent"
+    >
+      <span class="material-symbols-outlined" aria-hidden="true">percent</span>
+      <span class="fit-value">{{ "%.0f"|format(entry.match_score) }}%</span>
+      <div class="fit-popup" role="tooltip">
+        <p class="fit-popup-title">Score breakdown</p>
+        {% if entry.match_notes and entry.match_score == 0 %}
+          <p class="fit-mismatch">{{ entry.match_notes }}</p>
+        {% endif %}
+        <ul>
+          {% for part in entry.match_parts or [] %}
+            <li>
+              <span>{{ part.label }}</span>
+              {% if part.omitted %}
+                <b>omitted</b>
+              {% else %}
+                <b>{{ "%.0f"|format(part.score) }}</b>
+              {% endif %}
+            </li>
+          {% endfor %}
+        </ul>
+      </div>
+    </div>
+  </header>
+  <p class="job-card-body">{{ entry.summary }}</p>
+  <footer class="job-card-footer">
+    {% if vacancy.url %}
+      <a href="{{ vacancy.url }}" target="_blank" rel="noreferrer">{{ vacancy.url }}</a>
+    {% else %}
+      <span class="muted">No vacancy link stored</span>
+    {% endif %}
+  </footer>
+</article>

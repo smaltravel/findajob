@@ -311,15 +311,25 @@ def match_band(score: float) -> str:
     return "mismatch"
 
 
-def local_match(profile_data: dict[str, Any], job: Job | dict[str, Any]) -> tuple[float, str]:
-    """Score a vacancy using only this user's profile metrics and the agreed weights."""
+PART_LABELS = {
+    "direction_title": "Direction and title",
+    "skills": "Skills",
+    "experience": "Experience",
+    "location": "Location and work mode",
+    "language": "Language",
+    "industry": "Industry",
+}
+
+
+def fit_hue(score: float) -> float:
+    """Map 0% to red and 100% to green."""
+    return round(max(0.0, min(100.0, float(score))) * 1.2, 1)
+
+
+def local_match_details(profile_data: dict[str, Any], job: Job | dict[str, Any]) -> dict[str, Any]:
+    """Return the algorithmic score plus the per-part breakdown used by Search."""
     profile = normalize_profile_dict(profile_data)
     vacancy = vacancy_fields(job)
-    mismatch = _mismatch_reason(profile, vacancy)
-    if mismatch:
-        return 0.0, f"score 0: {mismatch}"
-
-    parts: list[tuple[str, float, float]] = []
     scored = {
         "direction_title": _direction_title_score(profile, vacancy),
         "skills": _skills_score(profile, vacancy),
@@ -328,20 +338,52 @@ def local_match(profile_data: dict[str, Any], job: Job | dict[str, Any]) -> tupl
         "language": _language_score(profile, vacancy),
         "industry": _industry_score(profile, vacancy),
     }
+    parts = []
     for name, value in scored.items():
-        if value is None:
-            continue
-        parts.append((name, WEIGHTS[name], max(0.0, min(100.0, float(value)))))
-    if not parts:
-        return 0.0, "no comparable vacancy fields"
-    weight_sum = sum(weight for _name, weight, _score in parts)
-    total = round(sum(weight * score for _name, weight, score in parts) / weight_sum, 1)
-    notes = "; ".join(f"{name} {score:.0f}" for name, _weight, score in parts)
-    omitted = [name for name, value in scored.items() if value is None]
+        omitted = value is None
+        parts.append(
+            {
+                "key": name,
+                "label": PART_LABELS[name],
+                "weight": WEIGHTS[name],
+                "score": None if omitted else round(max(0.0, min(100.0, float(value))), 1),
+                "omitted": omitted,
+            }
+        )
+    mismatch = _mismatch_reason(profile, vacancy)
+    if mismatch:
+        return {
+            "score": 0.0,
+            "notes": f"score 0: {mismatch}",
+            "mismatch": mismatch,
+            "parts": parts,
+        }
+
+    used = [part for part in parts if not part["omitted"]]
+    if not used:
+        return {
+            "score": 0.0,
+            "notes": "no comparable vacancy fields",
+            "mismatch": "",
+            "parts": parts,
+        }
+    weight_sum = sum(float(part["weight"]) for part in used)
+    total = round(
+        sum(float(part["weight"]) * float(part["score"]) for part in used) / weight_sum,
+        1,
+    )
+    notes = "; ".join(f"{part['key']} {part['score']:.0f}" for part in used)
+    omitted = [part["key"] for part in parts if part["omitted"]]
     if omitted:
         notes += f"; omitted {', '.join(omitted)}"
     notes += f"; {match_band(total)}"
-    return total, notes
+    return {"score": total, "notes": notes, "mismatch": "", "parts": parts}
+
+
+def local_match(profile_data: dict[str, Any], job: Job | dict[str, Any]) -> tuple[float, str]:
+    """Score a vacancy using only this user's profile metrics and the agreed weights."""
+    details = local_match_details(profile_data, job)
+    return float(details["score"]), str(details["notes"])
 
 
 def vacancy_snippet(description: str, limit: int = 280) -> str:

@@ -1,17 +1,18 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, RedirectResponse, Response
+from fastapi.responses import HTMLResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 
 from app.config import settings
 from app.cv_schema import empty_profile, format_period, normalize_profile_dict
 from app.markdown_cv import render_markdown_html
-from app.db import get_db
+from app.db import SessionLocal, get_db
 from app.profile_blocks import PROFILE_BLOCKS, block_context, parse_block_form
 from app.services.coach import (
     QUESTION_TOTAL,
@@ -42,11 +43,14 @@ from app.services.search import (
     date_counts,
     list_entries,
     profile_directions,
+    ba_search_note,
+    iter_search,
     run_search,
     today_iso,
 )
 from app.services.llm_errors import LlmError, compact_llm_error
 from app.services.pdf_cv import compose_cv_pdf
+from app.services.matching import fit_hue
 from app.services.profile import (
     get_or_create_profile,
     ingest_cv_file,
@@ -56,9 +60,22 @@ from app.services.profile import (
 )
 
 TEMPLATES_DIR = Path(__file__).resolve().parent.parent / "templates"
+STATIC_CSS = Path(__file__).resolve().parent.parent / "static" / "app.css"
 templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 templates.env.filters["period"] = format_period
 templates.env.filters["md"] = render_markdown_html
+templates.env.filters["fit_hue"] = fit_hue
+
+
+def css_href() -> str:
+    try:
+        stamp = int(STATIC_CSS.stat().st_mtime)
+    except OSError:
+        stamp = 0
+    return f"/static/app.css?v={stamp}"
+
+
+templates.env.globals["css_href"] = css_href
 
 router = APIRouter()
 
@@ -431,8 +448,41 @@ def search_page(request: Request, db: Session = Depends(get_db)):
     return _search_context(request, db)
 
 
+def _search_stream():
+    db = SessionLocal()
+    try:
+        yield json.dumps({"type": "start", "note": ba_search_note()}) + "\n"
+        saved = 0
+        for entry in iter_search(db):
+            saved += 1
+            html = templates.get_template("partials/search_card.html").render(entry=entry)
+            yield json.dumps({"type": "card", "html": html, "saved": saved}) + "\n"
+        note = ba_search_note()
+        yield json.dumps(
+            {
+                "type": "done",
+                "saved": saved,
+                "note": note,
+                "message": f"{note} {saved} search entr{'y' if saved == 1 else 'ies'} saved for today.",
+                "date_counts": date_counts(db),
+            }
+        ) + "\n"
+    except ValueError as exc:
+        yield json.dumps({"type": "error", "message": str(exc)}) + "\n"
+    except NotImplementedError as exc:
+        yield json.dumps({"type": "error", "message": str(exc)}) + "\n"
+    finally:
+        db.close()
+
+
 @router.post("/search/run", response_class=HTMLResponse)
 def search_run(request: Request, db: Session = Depends(get_db)):
+    if "application/x-ndjson" in str(request.headers.get("accept") or ""):
+        return StreamingResponse(
+            _search_stream(),
+            media_type="application/x-ndjson",
+            headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        )
     try:
         saved, note = run_search(db)
         message = f"{note} {saved} search entr{'y' if saved == 1 else 'ies'} saved for today."

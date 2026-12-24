@@ -42,6 +42,69 @@
     endInput.value = iso;
     markRange(startInput.value, endInput.value);
   });
+
+  var form = document.getElementById("search-run");
+  if (!form) return;
+  form.addEventListener("submit", async function (event) {
+    event.preventDefault();
+    var results = document.getElementById("search-results");
+    var status = document.getElementById("search-live-status");
+    var label = document.getElementById("search-results-label");
+    var button = form.querySelector("button");
+    if (!results) return;
+    results.innerHTML = "";
+    if (status) status.textContent = "Search running. Results appear as each vacancy is ready.";
+    if (label) label.textContent = "Showing 0 saved search entries · live.";
+    if (button) button.disabled = true;
+    try {
+      var response = await fetch("/search/run", {
+        method: "POST",
+        headers: { "Accept": "application/x-ndjson" }
+      });
+      if (!response.body) throw new Error("Search stream is unavailable.");
+      var reader = response.body.getReader();
+      var decoder = new TextDecoder();
+      var buffer = "";
+      var saved = 0;
+      while (true) {
+        var chunk = await reader.read();
+        if (chunk.done) break;
+        buffer += decoder.decode(chunk.value, { stream: true });
+        var lines = buffer.split("\n");
+        buffer = lines.pop();
+        for (var i = 0; i < lines.length; i++) {
+          if (!lines[i].trim()) continue;
+          var payload = JSON.parse(lines[i]);
+          if (payload.type === "card") {
+            results.insertAdjacentHTML("beforeend", payload.html);
+            saved = payload.saved || saved + 1;
+            if (label) label.textContent = "Showing " + saved + " saved search " + (saved === 1 ? "entry" : "entries") + " · live.";
+          } else if (payload.type === "done") {
+            if (status) status.textContent = payload.message || payload.note || "Search finished.";
+            var counts = {};
+            (payload.date_counts || []).forEach(function (item) { counts[item.date] = item.count; });
+            document.querySelectorAll("[data-cal-day]").forEach(function (cell) {
+              var iso = cell.getAttribute("data-cal-day");
+              var existing = cell.querySelector(".cal-count");
+              if (existing) existing.remove();
+              if (counts[iso] > 0) {
+                var badge = document.createElement("span");
+                badge.className = "cal-count";
+                badge.textContent = String(counts[iso]);
+                cell.appendChild(badge);
+              }
+            });
+          } else if (payload.type === "error") {
+            if (status) status.textContent = payload.message || "Search failed.";
+          }
+        }
+      }
+    } catch (error) {
+      if (status) status.textContent = String(error);
+    } finally {
+      if (button) button.disabled = false;
+    }
+  });
 })();
 </script>
 {% endblock %}

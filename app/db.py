@@ -68,6 +68,7 @@ def _migrate_sqlite() -> None:
             _ensure_column(connection, "jobs", "skills", "JSON DEFAULT '[]'")
         if "search_entries" in tables:
             _ensure_column(connection, "search_entries", "job_id", "INTEGER")
+            _ensure_column(connection, "search_entries", "match_parts", "JSON DEFAULT '[]'")
 
 
 def init_db() -> None:

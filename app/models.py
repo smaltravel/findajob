@@ -113,6 +113,7 @@ class SearchEntry(Base):
     published_at: Mapped[str] = mapped_column(String, default="")
     match_score: Mapped[float] = mapped_column(Float, default=0.0)
     match_notes: Mapped[str] = mapped_column(Text, default="")
+    match_parts: Mapped[list[Any]] = mapped_column(JSON, default=list)
     match_band: Mapped[str] = mapped_column(String, default="")
     summary: Mapped[str] = mapped_column(Text, default="")
     summary_source: Mapped[str] = mapped_column(String, default="snippet")

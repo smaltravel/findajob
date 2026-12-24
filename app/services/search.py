@@ -12,7 +12,7 @@ from app.cv_schema import normalize_profile_dict
 from app.models import Job, SearchEntry
 from app.services.ba_fetch import fetch_vacancies
 from app.services.jobs import upsert_vacancy
-from app.services.matching import local_match, match_band, summarize_vacancy, vacancy_snippet
+from app.services.matching import local_match_details, match_band, summarize_vacancy, vacancy_snippet
 from app.services.profile import load_profile_dict
 
 BAND_RANGES = {
@@ -245,25 +245,28 @@ def calendar_month(
     }
 
 
-def run_search(db: Session) -> tuple[int, str]:
+def ba_search_note() -> str:
+    if settings.ba_fetch_mode != "live":
+        return "Live BA fetch is not wired. Saved fixture vacancies for each profile search direction."
+    return "Saved live BA vacancies for each profile search direction."
+
+
+def iter_search(db: Session):
+    """Yield each stored search result as soon as that vacancy is ready."""
     profile = normalize_profile_dict(load_profile_dict(db))
     directions = [item for item in profile.get("search_directions") or [] if str(item).strip()]
     if not directions:
         raise ValueError("Store at least one search direction on the profile before searching.")
     searched_on = today_iso()
-    saved = 0
-    ba_note = (
-        "Live BA fetch is not wired. Saved fixture vacancies for each profile search direction."
-        if settings.ba_fetch_mode != "live"
-        else "Saved live BA vacancies for each profile search direction."
-    )
     for direction in directions:
         vacancies = fetch_vacancies(query=direction, location="", limit=50)
         for vacancy in vacancies:
             job = upsert_vacancy(db, vacancy)
             payload = vacancy.as_dict()
             payload["direction"] = direction
-            score, notes = local_match(profile, payload)
+            details = local_match_details(profile, payload)
+            score = float(details["score"])
+            notes = str(details["notes"])
             summary, summary_source = summarize_vacancy(payload)
             existing = (
                 db.query(SearchEntry)
@@ -293,10 +296,18 @@ def run_search(db: Session) -> tuple[int, str]:
             existing.published_at = vacancy.published_at
             existing.match_score = score
             existing.match_notes = notes
+            existing.match_parts = list(details.get("parts") or [])
             existing.match_band = match_band(score)
             existing.summary = summary or vacancy_snippet(vacancy.description)
             existing.summary_source = summary_source
             existing.created_at = datetime.utcnow()
-            saved += 1
-    db.commit()
-    return saved, ba_note
+            db.commit()
+            db.refresh(existing)
+            if existing.job is None:
+                existing.job = job
+            yield existing
+
+
+def run_search(db: Session) -> tuple[int, str]:
+    saved = sum(1 for _entry in iter_search(db))
+    return saved, ba_search_note()
