@@ -1,0 +1,98 @@
+<div id="search-board">
+  {% if message %}<div class="flash ok">{{ message }}</div>{% endif %}
+  {% if errors %}
+    <div class="flash err">{% for error in errors %}<p class="flash-line">{{ error }}</p>{% endfor %}</div>
+  {% endif %}
+
+  <section class="card">
+    <p>Profile: <b>{{ data.name or "unnamed" }}</b>
+      · directions:
+      {% if directions %}
+        {% for direction in directions %}<span class="pill">{{ direction }}</span> {% endfor %}
+      {% else %}
+        <span class="muted">none stored</span>
+      {% endif %}
+    </p>
+    <form method="post" action="/search/run" hx-post="/search/run" hx-target="#search-board" hx-swap="outerHTML">
+      <button type="submit">Search all profile directions</button>
+    </form>
+    <p class="muted">Summaries use the free environment model <code>{{ summary_model }}</code>. If that call fails, the source snippet is shown.</p>
+  </section>
+
+  <section class="card">
+    <h2>Saved searches</h2>
+    <form method="get" action="/search" class="stack">
+      <input type="hidden" name="filters" value="1">
+      <div class="row">
+        <label class="check"><input type="radio" name="view" value="today" {% if view == "today" %}checked{% endif %}> Today</label>
+        <label class="check"><input type="radio" name="view" value="day" {% if view == "day" %}checked{% endif %}> One day</label>
+        <label class="check"><input type="radio" name="view" value="period" {% if view == "period" %}checked{% endif %}> Period</label>
+        <label class="check"><input type="radio" name="view" value="all" {% if view == "all" %}checked{% endif %}> All time</label>
+      </div>
+      <div class="row">
+        <label>Day
+          <input type="date" name="day" value="{{ day }}">
+          {% for item in date_counts %}{% if item.date == day %} ({{ item.count }}){% endif %}{% endfor %}
+        </label>
+        <label>From
+          <input type="date" name="start" value="{{ start }}">
+        </label>
+        <label>To
+          <input type="date" name="end" value="{{ end }}">
+        </label>
+      </div>
+      <div>
+        <p class="muted">Directions to show</p>
+        {% for direction in directions %}
+          <label class="check">
+            <input type="checkbox" name="direction" value="{{ direction }}" {% if direction in selected_directions %}checked{% endif %}>
+            {{ direction }}
+          </label>
+        {% endfor %}
+      </div>
+      <label>Match band
+        <select name="band">
+          <option value="" {% if not band %}selected{% endif %}>All bands</option>
+          {% for key, label in band_labels.items() %}
+            <option value="{{ key }}" {% if band == key %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </label>
+      <button type="submit">Show saved searches</button>
+    </form>
+    {% if date_counts %}
+      <p class="muted">Dates with saved search entries</p>
+      <p>
+        {% for item in date_counts %}
+          <a href="/search?view=day&day={{ item.date }}">{{ item.date }} ({{ item.count }})</a>{% if not loop.last %} · {% endif %}
+        {% endfor %}
+      </p>
+    {% endif %}
+  </section>
+
+  <p class="muted">Showing {{ entries|length }} saved search {{ "entry" if entries|length == 1 else "entries" }}{% if view_label %} · {{ view_label }}{% endif %}.</p>
+
+  {% if not entries %}
+    <section class="card">
+      <p class="muted">No saved search entries for this view.</p>
+    </section>
+  {% endif %}
+
+  {% for entry in entries %}
+    <article class="card job">
+      <div class="row" style="justify-content:space-between">
+        <h3>{{ entry.title }}</h3>
+        <span class="score">{{ "%.0f"|format(entry.match_score) }}%</span>
+      </div>
+      <p class="muted">{{ entry.employer }} · {{ entry.location }} · {{ entry.published_at }} · {{ entry.searched_on }}</p>
+      <p>
+        <span class="pill">{{ entry.direction }}</span>
+        <span class="pill">{{ entry.match_band }}</span>
+        {% if entry.summary_source == "model" %}<span class="pill">summary</span>{% else %}<span class="pill">snippet</span>{% endif %}
+      </p>
+      <p>{{ entry.summary }}</p>
+      <p class="muted">{{ entry.match_notes }}</p>
+      {% if entry.url %}<p><a href="{{ entry.url }}" target="_blank" rel="noreferrer">BA listing</a></p>{% endif %}
+    </article>
+  {% endfor %}
+</div>

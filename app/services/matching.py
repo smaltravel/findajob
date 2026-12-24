@@ -1,82 +1,380 @@
 from __future__ import annotations
 
+import re
 from typing import Any
 
+from app.config import settings
 from app.cv_schema import normalize_profile_dict
 from app.models import Job
 from app.services.llm import LlmError, complete_json
-from app.config import settings
+
+WEIGHTS = {
+    "direction_title": 30.0,
+    "skills": 30.0,
+    "experience": 15.0,
+    "location": 10.0,
+    "language": 10.0,
+    "industry": 5.0,
+}
+
+COUNTRY_ALIASES = {
+    "de": "germany",
+    "deutschland": "germany",
+    "germany": "germany",
+    "at": "austria",
+    "österreich": "austria",
+    "austria": "austria",
+    "ch": "switzerland",
+    "schweiz": "switzerland",
+    "switzerland": "switzerland",
+}
+
+LANGUAGE_ALIASES = {
+    "german": "german",
+    "deutsch": "german",
+    "englisch": "english",
+    "english": "english",
+}
+
+LEVEL_RANK = {"junior": 1, "mid": 2, "senior": 3, "lead": 4}
+TOKEN_RE = re.compile(r"[a-z0-9äöüß+#.]+", re.IGNORECASE)
+YEARS_RE = re.compile(r"(\d+)\+?\s*(?:years|jahre)", re.IGNORECASE)
+
+
+def _as_list(value: Any) -> list[str]:
+    if value is None or value == "":
+        return []
+    if isinstance(value, str):
+        return [part.strip() for part in value.split(",") if part.strip()]
+    if isinstance(value, (list, tuple)):
+        return [str(item).strip() for item in value if str(item).strip()]
+    return [str(value).strip()] if str(value).strip() else []
+
+
+def _tokens(text: str) -> set[str]:
+    return {token.lower() for token in TOKEN_RE.findall(text or "") if len(token) > 1}
+
+
+def _norm_country(value: str) -> str:
+    text = (value or "").strip().lower()
+    return COUNTRY_ALIASES.get(text, text)
+
+
+def _norm_language(value: str) -> str:
+    text = (value or "").strip().lower()
+    return LANGUAGE_ALIASES.get(text, text)
+
+
+def vacancy_fields(job: Job | dict[str, Any]) -> dict[str, Any]:
+    if isinstance(job, Job):
+        return {
+            "title": job.title or "",
+            "employer": job.employer or "",
+            "location": job.location or "",
+            "description": job.description or "",
+            "country": "",
+            "work_mode": "",
+            "languages": [],
+            "experience_level": "",
+            "industry": "",
+            "skills": [],
+            "direction": "",
+        }
+    return {
+        "title": str(job.get("title") or ""),
+        "employer": str(job.get("employer") or ""),
+        "location": str(job.get("location") or ""),
+        "description": str(job.get("description") or ""),
+        "country": str(job.get("country") or ""),
+        "work_mode": str(job.get("work_mode") or ""),
+        "languages": _as_list(job.get("languages")),
+        "experience_level": str(job.get("experience_level") or ""),
+        "industry": str(job.get("industry") or ""),
+        "skills": _as_list(job.get("skills")),
+        "direction": str(job.get("direction") or ""),
+    }
+
+
+def _haystack(vacancy: dict[str, Any]) -> str:
+    return " ".join(
+        part
+        for part in (
+            vacancy.get("title") or "",
+            vacancy.get("description") or "",
+            " ".join(vacancy.get("skills") or []),
+            vacancy.get("industry") or "",
+        )
+        if part
+    )
+
+
+def _profile_level(months: int) -> str:
+    if months < 24:
+        return "junior"
+    if months < 60:
+        return "mid"
+    if months < 120:
+        return "senior"
+    return "lead"
+
+
+def _vacancy_level(vacancy: dict[str, Any]) -> str:
+    explicit = (vacancy.get("experience_level") or "").strip().lower()
+    if explicit in LEVEL_RANK:
+        return explicit
+    text = _haystack(vacancy).lower()
+    if re.search(r"\b(junior|trainee|entry[- ]level)\b", text):
+        return "junior"
+    if re.search(r"\b(lead|principal|head of)\b", text):
+        return "lead"
+    if re.search(r"\b(senior|sr\.)\b", text):
+        return "senior"
+    years = YEARS_RE.search(text)
+    if years:
+        count = int(years.group(1))
+        if count <= 2:
+            return "junior"
+        if count <= 5:
+            return "mid"
+        return "senior"
+    return ""
+
+
+def _required_languages(vacancy: dict[str, Any]) -> list[str]:
+    listed = [_norm_language(item) for item in vacancy.get("languages") or [] if item]
+    if listed:
+        return listed
+    text = _haystack(vacancy).lower()
+    found: list[str] = []
+    if re.search(r"\b(german|deutsch)\b.*\b(required|erforderlich|pflicht)\b", text) or re.search(
+        r"\b(required|erforderlich|pflicht)\b.*\b(german|deutsch)\b", text
+    ):
+        found.append("german")
+    if re.search(r"\benglish\b.*\b(required|erforderlich|pflicht)\b", text) or re.search(
+        r"\b(required|erforderlich|pflicht)\b.*\benglish\b", text
+    ):
+        found.append("english")
+    return found
+
+
+def _vacancy_country(vacancy: dict[str, Any]) -> str:
+    if vacancy.get("country"):
+        return _norm_country(str(vacancy["country"]))
+    location = (vacancy.get("location") or "").lower()
+    for alias, country in COUNTRY_ALIASES.items():
+        if re.search(rf"\b{re.escape(alias)}\b", location):
+            return country
+    return ""
+
+
+def _vacancy_mode(vacancy: dict[str, Any]) -> str:
+    explicit = (vacancy.get("work_mode") or "").strip().lower()
+    if explicit in {"remote", "hybrid", "onsite"}:
+        return explicit
+    text = f"{vacancy.get('location') or ''} {vacancy.get('description') or ''}".lower()
+    if "remote" in text:
+        return "remote"
+    if "hybrid" in text:
+        return "hybrid"
+    if "vor ort" in text or "onsite" in text or "on-site" in text:
+        return "onsite"
+    return ""
+
+
+def _direction_title_score(profile: dict[str, Any], vacancy: dict[str, Any]) -> float | None:
+    direction = (vacancy.get("direction") or "").strip()
+    title = (vacancy.get("title") or "").strip()
+    if not direction and not title:
+        return None
+    directions = [direction] if direction else list(profile.get("search_directions") or [])
+    if not directions and not title:
+        return None
+    title_tokens = _tokens(title)
+    desc_tokens = _tokens(vacancy.get("description") or "")
+    best = 0.0
+    for item in directions or [""]:
+        needed = _tokens(item) or title_tokens
+        if not needed:
+            continue
+        title_hits = len(needed & title_tokens) / len(needed)
+        desc_hits = len(needed & desc_tokens) / len(needed)
+        best = max(best, 100.0 * title_hits + 40.0 * desc_hits * (1.0 - title_hits))
+    if not directions:
+        profile_titles = _tokens(
+            " ".join(str(item.get("position") or "") for item in profile.get("experience") or [])
+        )
+        if title_tokens and profile_titles:
+            best = 100.0 * len(title_tokens & profile_titles) / len(title_tokens)
+    return max(0.0, min(100.0, best))
+
+
+def _skills_score(profile: dict[str, Any], vacancy: dict[str, Any]) -> float | None:
+    skills = [skill for skill in profile.get("skills") or [] if skill]
+    vacancy_skills = vacancy.get("skills") or []
+    description = vacancy.get("description") or ""
+    if not vacancy_skills and not description:
+        return None
+    if not skills:
+        return 40.0
+    haystack = f"{' '.join(vacancy_skills)} {description} {vacancy.get('title') or ''}".lower()
+    hits = [skill for skill in skills if skill.lower() in haystack]
+    return 100.0 * len(hits) / len(skills)
+
+
+def _experience_score(profile: dict[str, Any], vacancy: dict[str, Any]) -> float | None:
+    needed = _vacancy_level(vacancy)
+    if not needed:
+        return None
+    months = int(profile.get("total_experience_months") or 0)
+    have = _profile_level(months)
+    gap = LEVEL_RANK[have] - LEVEL_RANK[needed]
+    if gap >= 0:
+        return 100.0
+    if gap == -1:
+        return 55.0
+    return 20.0
+
+
+def _location_score(profile: dict[str, Any], vacancy: dict[str, Any]) -> float | None:
+    location = vacancy.get("location") or ""
+    country = _vacancy_country(vacancy)
+    mode = _vacancy_mode(vacancy)
+    if not location and not country and not mode:
+        return None
+    profile_loc = profile.get("location") or {}
+    city = str(profile_loc.get("city") or "").strip()
+    wanted_mode = str(profile_loc.get("location_type") or "any").strip().lower()
+    score = 55.0
+    if city and city.lower() in location.lower():
+        score = 100.0
+    elif country and _norm_country(str(profile_loc.get("country") or "")) == country:
+        score = 75.0
+    if mode and wanted_mode not in {"", "any"}:
+        if mode == wanted_mode or (wanted_mode == "hybrid" and mode in {"hybrid", "remote", "onsite"}):
+            score = max(score, 90.0 if mode == wanted_mode else score)
+        elif wanted_mode == "remote" and mode != "remote":
+            score = min(score, 40.0)
+        elif wanted_mode == "onsite" and mode == "remote":
+            score = min(score, 45.0)
+    elif mode == "remote":
+        score = max(score, 85.0)
+    return score
+
+
+def _language_score(profile: dict[str, Any], vacancy: dict[str, Any]) -> float | None:
+    required = _required_languages(vacancy)
+    if not required:
+        return None
+    have = {_norm_language(name) for name in (profile.get("languages") or {})}
+    hits = [name for name in required if name in have]
+    return 100.0 * len(hits) / len(required)
+
+
+def _industry_score(profile: dict[str, Any], vacancy: dict[str, Any]) -> float | None:
+    industry = (vacancy.get("industry") or "").strip()
+    description = vacancy.get("description") or ""
+    if not industry and not description:
+        return None
+    industries = [item for item in profile.get("industries") or [] if item]
+    if not industries:
+        return 50.0
+    haystack = f"{industry} {description} {vacancy.get('title') or ''}".lower()
+    hits = [item for item in industries if item.lower() in haystack]
+    if not industry and not hits:
+        return None
+    return 100.0 * len(hits) / len(industries)
+
+
+def _mismatch_reason(profile: dict[str, Any], vacancy: dict[str, Any]) -> str:
+    profile_country = _norm_country(str((profile.get("location") or {}).get("country") or ""))
+    vacancy_country = _vacancy_country(vacancy)
+    mode = _vacancy_mode(vacancy)
+    if profile_country and vacancy_country and profile_country != vacancy_country and mode != "remote":
+        return f"wrong country ({vacancy_country})"
+    required = _required_languages(vacancy)
+    have = {_norm_language(name) for name in (profile.get("languages") or {})}
+    missing = [name for name in required if name not in have]
+    if missing:
+        return "missing required language: " + ", ".join(missing)
+    return ""
+
+
+def match_band(score: float) -> str:
+    if score > 90:
+        return "complete"
+    if score > 75:
+        return "most suitable"
+    if score > 50:
+        return "average"
+    if score > 0:
+        return "low"
+    return "mismatch"
 
 
 def local_match(profile_data: dict[str, Any], job: Job | dict[str, Any]) -> tuple[float, str]:
-    """Score a vacancy using only this user's profile metrics."""
+    """Score a vacancy using only this user's profile metrics and the agreed weights."""
     profile = normalize_profile_dict(profile_data)
-    if isinstance(job, Job):
-        title = job.title
-        location = job.location
-        description = job.description
-    else:
-        title = str(job.get("title") or "")
-        location = str(job.get("location") or "")
-        description = str(job.get("description") or "")
+    vacancy = vacancy_fields(job)
+    mismatch = _mismatch_reason(profile, vacancy)
+    if mismatch:
+        return 0.0, f"score 0: {mismatch}"
 
-    haystack = f"{title} {description}".lower()
-    skills = [skill for skill in profile.get("skills") or [] if skill]
-    skill_hits = [skill for skill in skills if skill.lower() in haystack]
-    skill_score = 100.0 * len(skill_hits) / max(len(skills), 1) if skills else 40.0
-
-    city = (profile.get("location") or {}).get("city") or ""
-    location_type = (profile.get("location") or {}).get("location_type") or "any"
-    location_score = 50.0
-    if location_type == "any":
-        location_score = 70.0
-    if city and city.lower() in location.lower():
-        location_score = 100.0
-    if "remote" in location.lower() and location_type in {"remote", "hybrid", "any"}:
-        location_score = max(location_score, 90.0)
-
-    months = int(profile.get("total_experience_months") or 0)
-    experience_score = min(100.0, months / 60 * 100) if months else 30.0
-
-    industries = [item for item in profile.get("industries") or [] if item]
-    industry_hits = [item for item in industries if item.lower() in haystack]
-    industry_score = 100.0 * len(industry_hits) / max(len(industries), 1) if industries else 50.0
-
-    total = round(
-        0.45 * skill_score
-        + 0.20 * location_score
-        + 0.20 * experience_score
-        + 0.15 * industry_score,
-        1,
-    )
-    notes = (
-        f"skills {skill_score:.0f} ({', '.join(skill_hits) or 'none'}); "
-        f"location {location_score:.0f}; experience {experience_score:.0f}; "
-        f"industries {industry_score:.0f}"
-    )
+    parts: list[tuple[str, float, float]] = []
+    scored = {
+        "direction_title": _direction_title_score(profile, vacancy),
+        "skills": _skills_score(profile, vacancy),
+        "experience": _experience_score(profile, vacancy),
+        "location": _location_score(profile, vacancy),
+        "language": _language_score(profile, vacancy),
+        "industry": _industry_score(profile, vacancy),
+    }
+    for name, value in scored.items():
+        if value is None:
+            continue
+        parts.append((name, WEIGHTS[name], max(0.0, min(100.0, float(value)))))
+    if not parts:
+        return 0.0, "no comparable vacancy fields"
+    weight_sum = sum(weight for _name, weight, _score in parts)
+    total = round(sum(weight * score for _name, weight, score in parts) / weight_sum, 1)
+    notes = "; ".join(f"{name} {score:.0f}" for name, _weight, score in parts)
+    omitted = [name for name, value in scored.items() if value is None]
+    if omitted:
+        notes += f"; omitted {', '.join(omitted)}"
+    notes += f"; {match_band(total)}"
     return total, notes
 
 
-def maybe_llm_match(profile_data: dict[str, Any], job: Job) -> tuple[float, str] | None:
+def vacancy_snippet(description: str, limit: int = 280) -> str:
+    text = " ".join((description or "").split())
+    if len(text) <= limit:
+        return text
+    return text[: limit - 1].rstrip() + "…"
+
+
+def summarize_vacancy(job: Job | dict[str, Any]) -> tuple[str, str]:
+    """Write a short summary with the free env model, or fall back to the source snippet."""
+    vacancy = vacancy_fields(job)
+    snippet = vacancy_snippet(vacancy.get("description") or "")
     if not settings.llm_enabled:
-        return None
-    local_score, local_notes = local_match(profile_data, job)
+        return snippet, "snippet"
     try:
         parsed = complete_json(
             system_prompt=(
-                "Score how well this single candidate matches one job. "
-                "Use only the provided profile metrics. Return JSON with "
-                "keys score (0-100 number) and notes (short string)."
+                "Write a short vacancy summary for one job seeker. "
+                "Use only the provided vacancy text. Do not invent requirements. "
+                "Return JSON with key summary: one or two sentences."
             ),
             user_prompt=(
-                f"Profile:\n{profile_data}\n\n"
-                f"Job title: {job.title}\nEmployer: {job.employer}\n"
-                f"Location: {job.location}\nDescription:\n{job.description[:4000]}\n"
-                f"Local heuristic score: {local_score} ({local_notes})"
+                f"Title: {vacancy.get('title')}\n"
+                f"Employer: {vacancy.get('employer')}\n"
+                f"Location: {vacancy.get('location')}\n"
+                f"Description:\n{(vacancy.get('description') or '')[:4000]}"
             ),
+            temperature=0.1,
         )
-        score = float(parsed.get("score", local_score))
-        notes = str(parsed.get("notes") or local_notes)
-        return max(0.0, min(100.0, score)), notes
+        summary = str(parsed.get("summary") or "").strip()
+        if summary:
+            return summary, "model"
     except (LlmError, TypeError, ValueError):
-        return local_score, local_notes
+        pass
+    return snippet, "snippet"

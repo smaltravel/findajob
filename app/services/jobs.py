@@ -4,7 +4,7 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.models import APPLICATION_STATUSES, Application, Job
 from app.services.ba_fetch import fetch_vacancies
-from app.services.matching import local_match, maybe_llm_match
+from app.services.matching import local_match
 from app.services.profile import load_profile_dict
 
 
@@ -52,8 +52,8 @@ def ingest_vacancies(db: Session, query: str = "", location: str = "", limit: in
             db.add(Application(job_id=job.id, status="new"))
             created += 1
 
-        llm_result = maybe_llm_match(profile, job)
-        score, notes = llm_result if llm_result else local_match(profile, job)
+        payload = vacancy.as_dict()
+        score, notes = local_match(profile, payload)
         job.match_score = score
         job.match_notes = notes
 

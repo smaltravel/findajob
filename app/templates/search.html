@@ -1,0 +1,7 @@
+{% extends "base.html" %}
+{% block title %}Findajob · Search{% endblock %}
+{% block content %}
+  <h1>Search</h1>
+  <p class="muted">Search every vacancy-search direction stored on the profile. Match scores use only your profile metrics. BA fetch is a {{ ba_mode }} stub in this slice: live Jobbörse search is not wired, and the page saves whatever the current source can return.</p>
+  {% include "partials/search_board.html" %}
+{% endblock %}

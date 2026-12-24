@@ -37,6 +37,14 @@ from app.services.coach_models import (
 )
 from app.services.extract import ExtractError
 from app.services.jobs import ingest_vacancies, list_jobs, set_application_status, status_counts
+from app.services.search import (
+    BAND_LABELS,
+    date_counts,
+    list_entries,
+    profile_directions,
+    run_search,
+    today_iso,
+)
 from app.services.llm_errors import LlmError, compact_llm_error
 from app.services.pdf_cv import compose_cv_pdf
 from app.services.profile import (
@@ -358,6 +366,94 @@ def coach_reset(request: Request, db: Session = Depends(get_db)):
     if request.headers.get("HX-Request"):
         return _coach_context(request, db, message="Coach reset.")
     return RedirectResponse(url="/coach", status_code=303)
+
+
+def _search_params(request: Request) -> dict:
+    view = str(request.query_params.get("view") or "today")
+    if view not in {"today", "day", "period", "all"}:
+        view = "today"
+    selected = [item for item in request.query_params.getlist("direction") if item]
+    return {
+        "view": view,
+        "day": str(request.query_params.get("day") or ""),
+        "start": str(request.query_params.get("start") or ""),
+        "end": str(request.query_params.get("end") or ""),
+        "directions": selected,
+        "band": str(request.query_params.get("band") or ""),
+        "filters": str(request.query_params.get("filters") or "") == "1",
+    }
+
+
+def _search_context(
+    request: Request,
+    db: Session,
+    message: str = "",
+    errors: list[str] | None = None,
+):
+    params = _search_params(request)
+    directions = profile_directions(db)
+    selected = params["directions"] if params["filters"] else list(directions)
+    entries = list_entries(
+        db,
+        view=params["view"],
+        day=params["day"],
+        start=params["start"],
+        end=params["end"],
+        directions=selected if params["filters"] else None,
+        band=params["band"],
+    )
+    view_label = {
+        "today": f"today {today_iso()}",
+        "day": params["day"] or today_iso(),
+        "period": f"{params['start'] or '…'} to {params['end'] or '…'}",
+        "all": "all time",
+    }[params["view"]]
+    profile = get_or_create_profile(db)
+    template = "partials/search_board.html" if request.headers.get("HX-Request") else "search.html"
+    return templates.TemplateResponse(
+        request,
+        template,
+        {
+            "data": normalize_profile_dict(profile.data),
+            "directions": directions,
+            "selected_directions": selected,
+            "entries": entries,
+            "date_counts": date_counts(db),
+            "view": params["view"],
+            "day": params["day"] or today_iso(),
+            "start": params["start"],
+            "end": params["end"],
+            "band": params["band"],
+            "band_labels": BAND_LABELS,
+            "view_label": view_label,
+            "summary_model": settings.llm_model,
+            "ba_mode": settings.ba_fetch_mode,
+            "message": message,
+            "errors": errors or [],
+        },
+    )
+
+
+@router.get("/search", response_class=HTMLResponse)
+def search_page(request: Request, db: Session = Depends(get_db)):
+    return _search_context(request, db)
+
+
+@router.post("/search/run", response_class=HTMLResponse)
+def search_run(request: Request, db: Session = Depends(get_db)):
+    try:
+        saved, note = run_search(db)
+        message = f"{note} {saved} search entr{'y' if saved == 1 else 'ies'} saved for today."
+        errors: list[str] = []
+    except ValueError as exc:
+        message = ""
+        errors = [str(exc)]
+    except NotImplementedError as exc:
+        message = str(exc)
+        errors = []
+    if request.headers.get("HX-Request"):
+        return _search_context(request, db, message=message, errors=errors)
+    return RedirectResponse(url="/search", status_code=303)
 
 
 @router.get("/jobs", response_class=HTMLResponse)

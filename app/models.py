@@ -80,6 +80,39 @@ class Job(Base):
     )
 
 
+class SearchEntry(Base):
+    __tablename__ = "search_entries"
+    __table_args__ = (
+        UniqueConstraint(
+            "searched_on",
+            "direction",
+            "source",
+            "external_id",
+            name="uq_search_entry_day_direction_vacancy",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    searched_on: Mapped[str] = mapped_column(String, index=True)
+    direction: Mapped[str] = mapped_column(String, default="", index=True)
+    source: Mapped[str] = mapped_column(String, default="ba")
+    external_id: Mapped[str] = mapped_column(String, index=True)
+    title: Mapped[str] = mapped_column(String)
+    employer: Mapped[str] = mapped_column(String, default="")
+    location: Mapped[str] = mapped_column(String, default="")
+    url: Mapped[str] = mapped_column(String, default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    published_at: Mapped[str] = mapped_column(String, default="")
+    match_score: Mapped[float] = mapped_column(Float, default=0.0)
+    match_notes: Mapped[str] = mapped_column(Text, default="")
+    match_band: Mapped[str] = mapped_column(String, default="")
+    summary: Mapped[str] = mapped_column(Text, default="")
+    summary_source: Mapped[str] = mapped_column(String, default="snippet")
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        DateTime, default=datetime.datetime.utcnow
+    )
+
+
 class Application(Base):
     __tablename__ = "applications"
 
