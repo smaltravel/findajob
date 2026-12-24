@@ -5,7 +5,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, RedirectResponse, Response, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.templating import Jinja2Templates
 from sqlalchemy.orm import Session
 
@@ -52,6 +52,15 @@ from app.services.search import (
 from app.services.llm_errors import LlmError, compact_llm_error
 from app.services.pdf_cv import compose_cv_pdf
 from app.services.matching import fit_hue
+from app.models import APPLICATION_STATUSES, STATUS_LABELS
+from app.services.vacancy_status import (
+    advance_vacancy,
+    delete_vacancy,
+    next_action_label,
+    skip_vacancy,
+    status_label,
+    vacancy_status,
+)
 from app.services.profile import (
     get_or_create_profile,
     ingest_cv_file,
@@ -66,6 +75,10 @@ templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 templates.env.filters["period"] = format_period
 templates.env.filters["md"] = render_markdown_html
 templates.env.filters["fit_hue"] = fit_hue
+templates.env.globals["vacancy_status"] = vacancy_status
+templates.env.globals["status_label"] = status_label
+templates.env.globals["next_action_label"] = next_action_label
+templates.env.globals["band_label"] = lambda band: BAND_LABELS.get(band, band or "")
 
 
 def css_href() -> str:
@@ -379,6 +392,7 @@ def _search_params(request: Request) -> dict:
         "end": str(request.query_params.get("end") or ""),
         "directions": selected,
         "band": str(request.query_params.get("band") or ""),
+        "status": str(request.query_params.get("status") or "new") or "new",
         "filters": str(request.query_params.get("filters") or "") == "1",
         "month": str(request.query_params.get("month") or ""),
     }
@@ -401,6 +415,7 @@ def _search_context(
         end=params["end"],
         directions=selected if params["filters"] else None,
         band=params["band"],
+        status=params["status"],
     )
     view_label = {
         "today": f"today {today_iso()}",
@@ -433,8 +448,11 @@ def _search_context(
             "end": params["end"],
             "month": params["month"],
             "band": params["band"],
+            "status": params["status"] if params["status"] in {"all", *APPLICATION_STATUSES} else "new",
             "filters_applied": params["filters"],
             "band_labels": BAND_LABELS,
+            "status_labels": STATUS_LABELS,
+            "application_statuses": APPLICATION_STATUSES,
             "view_label": view_label,
             "summary_model": settings.llm_model,
             "ba_mode": settings.ba_fetch_mode,
@@ -457,7 +475,14 @@ def _search_stream():
         for entry in iter_search(db):
             saved += 1
             html = templates.get_template("partials/search_card.html").render(entry=entry)
-            yield json.dumps({"type": "card", "html": html, "saved": saved}) + "\n"
+            yield json.dumps(
+                {
+                    "type": "card",
+                    "html": html,
+                    "saved": saved,
+                    "status": vacancy_status(entry.job),
+                }
+            ) + "\n"
         note = ba_search_note()
         yield json.dumps(
             {
@@ -499,3 +524,74 @@ def search_run(request: Request, db: Session = Depends(get_db)):
     if request.headers.get("HX-Request"):
         return _search_context(request, db, message=message, errors=errors)
     return RedirectResponse(url="/search", status_code=303)
+
+
+def _normalize_status_filter(value: str) -> str:
+    status = (value or "new").strip() or "new"
+    if status in {"all", *APPLICATION_STATUSES}:
+        return status
+    return "new"
+
+
+def _vacancy_action_payload(db: Session, job_id: int, filter_status: str, *, deleted: bool = False):
+    if deleted:
+        return {"ok": True, "deleted": True, "job_id": job_id, "hide": True, "cards": []}
+    from sqlalchemy.orm import joinedload
+    from app.models import Job, SearchEntry
+
+    entries = (
+        db.query(SearchEntry)
+        .options(joinedload(SearchEntry.job).joinedload(Job.application))
+        .filter(SearchEntry.job_id == job_id)
+        .all()
+    )
+    if not entries:
+        return {"ok": True, "deleted": True, "job_id": job_id, "hide": True, "cards": []}
+    current = vacancy_status(entries[0].job)
+    hide = filter_status != "all" and current != filter_status
+    cards = []
+    if not hide:
+        for entry in entries:
+            cards.append(
+                {
+                    "entry_id": entry.id,
+                    "html": templates.get_template("partials/search_card.html").render(entry=entry),
+                }
+            )
+    return {
+        "ok": True,
+        "deleted": False,
+        "hide": hide,
+        "job_id": job_id,
+        "status": current,
+        "cards": cards,
+    }
+
+
+@router.post("/search/vacancies/{job_id}/skip")
+async def search_vacancy_skip(job_id: int, request: Request, db: Session = Depends(get_db)):
+    form = await request.form()
+    try:
+        skip_vacancy(db, job_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return JSONResponse(_vacancy_action_payload(db, job_id, _normalize_status_filter(str(form.get("status") or "new"))))
+
+
+@router.post("/search/vacancies/{job_id}/advance")
+async def search_vacancy_advance(job_id: int, request: Request, db: Session = Depends(get_db)):
+    form = await request.form()
+    try:
+        advance_vacancy(db, job_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return JSONResponse(_vacancy_action_payload(db, job_id, _normalize_status_filter(str(form.get("status") or "new"))))
+
+
+@router.post("/search/vacancies/{job_id}/delete")
+async def search_vacancy_delete(job_id: int, request: Request, db: Session = Depends(get_db)):
+    try:
+        delete_vacancy(db, job_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    return JSONResponse(_vacancy_action_payload(db, job_id, "new", deleted=True))

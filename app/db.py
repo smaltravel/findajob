@@ -69,6 +69,23 @@ def _migrate_sqlite() -> None:
         if "search_entries" in tables:
             _ensure_column(connection, "search_entries", "job_id", "INTEGER")
             _ensure_column(connection, "search_entries", "match_parts", "JSON DEFAULT '[]'")
+        if "applications" in tables:
+            from app.models import LEGACY_STATUS_MAP
+
+            for old, new in LEGACY_STATUS_MAP.items():
+                connection.exec_driver_sql(
+                    "UPDATE applications SET status = ? WHERE status = ?",
+                    (new, old),
+                )
+            if "jobs" in tables:
+                connection.exec_driver_sql(
+                    """
+                    INSERT INTO applications (job_id, status, notes, updated_at)
+                    SELECT jobs.id, 'new', '', CURRENT_TIMESTAMP
+                    FROM jobs
+                    WHERE jobs.id NOT IN (SELECT job_id FROM applications)
+                    """
+                )
 
 
 def init_db() -> None:

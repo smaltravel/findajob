@@ -6,6 +6,7 @@ from sqlalchemy.orm import Session
 
 from app.models import Job
 from app.services.ba_fetch import Vacancy
+from app.services.vacancy_status import ensure_application
 
 
 def upsert_vacancy(db: Session, vacancy: Vacancy | dict[str, Any]) -> Job:
@@ -37,4 +38,5 @@ def upsert_vacancy(db: Session, vacancy: Vacancy | dict[str, Any]) -> Job:
     job.experience_level = str(payload.get("experience_level") or "")
     job.industry = str(payload.get("industry") or "")
     job.skills = list(payload.get("skills") or [])
+    ensure_application(db, job)
     return job

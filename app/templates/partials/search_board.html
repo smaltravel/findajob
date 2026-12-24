@@ -1,4 +1,4 @@
-<div id="search-board">
+<div id="search-board" data-status-filter="{{ status }}">
   {% if message %}<div class="flash ok">{{ message }}</div>{% endif %}
   {% if errors %}
     <div class="flash err">{% for error in errors %}<p class="flash-line">{{ error }}</p>{% endfor %}</div>
@@ -60,13 +60,21 @@
           {% endfor %}
         </select>
       </label>
+      <label>Status
+        <select name="status">
+          <option value="all" {% if status == "all" %}selected{% endif %}>All statuses</option>
+          {% for key in application_statuses %}
+            <option value="{{ key }}" {% if status == key %}selected{% endif %}>{{ status_labels[key] }}</option>
+          {% endfor %}
+        </select>
+      </label>
       <button type="submit">Show saved searches</button>
     </form>
     {% if date_counts %}
       <p class="muted">Dates with saved search entries</p>
       <p>
         {% for item in date_counts %}
-          <a href="/search?view=day&day={{ item.date }}">{{ item.date }} ({{ item.count }})</a>{% if not loop.last %} · {% endif %}
+          <a href="/search?view=day&day={{ item.date }}&status={{ status }}">{{ item.date }} ({{ item.count }})</a>{% if not loop.last %} · {% endif %}
         {% endfor %}
       </p>
     {% endif %}

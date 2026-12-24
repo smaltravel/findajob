@@ -9,9 +9,10 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.config import settings
 from app.cv_schema import normalize_profile_dict
-from app.models import Job, SearchEntry
+from app.models import APPLICATION_STATUSES, Application, Job, SearchEntry
 from app.services.ba_fetch import BAFetchError, Vacancy, iter_vacancies
 from app.services.jobs import upsert_vacancy
+from app.services.vacancy_status import ensure_application
 from app.services.matching import (
     local_match_details,
     match_band,
@@ -29,6 +30,7 @@ BAND_RANGES = {
 BAND_LABELS = {
     "complete": "Over 90 · complete",
     "suitable": "Over 75 to 90 · most suitable",
+    "most suitable": "Over 75 to 90 · most suitable",
     "average": "Over 50 to 75 · average",
     "low": "Over 0 to 50 · low",
 }
@@ -95,6 +97,9 @@ def ensure_search_vacancies(db: Session) -> None:
         if entry.job_id != job.id:
             entry.job_id = job.id
             changed = True
+        if job.application is None:
+            ensure_application(db, job)
+            changed = True
     if changed:
         db.commit()
 
@@ -139,12 +144,14 @@ def list_entries(
     end: str = "",
     directions: list[str] | None = None,
     band: str = "",
+    status: str = "new",
 ) -> list[SearchEntry]:
     ensure_search_vacancies(db)
     query = (
         db.query(SearchEntry)
-        .options(joinedload(SearchEntry.job))
+        .options(joinedload(SearchEntry.job).joinedload(Job.application))
         .join(Job, SearchEntry.job_id == Job.id)
+        .outerjoin(Application, Application.job_id == Job.id)
     )
     chosen_view = view if view in {"today", "day", "period", "all"} else "today"
     if chosen_view == "today":
@@ -164,6 +171,12 @@ def list_entries(
             return []
         query = query.filter(SearchEntry.direction.in_(directions))
     query = _apply_band_filter(query, band)
+    allowed = {"all", *APPLICATION_STATUSES}
+    chosen_status = status if status in allowed else "new"
+    if chosen_status == "new":
+        query = query.filter((Application.id.is_(None)) | (Application.status == "new"))
+    elif chosen_status != "all":
+        query = query.filter(Application.status == chosen_status)
     return query.order_by(
         SearchEntry.searched_on.desc(),
         SearchEntry.match_score.desc(),
@@ -326,9 +339,12 @@ def iter_search(db: Session):
             existing.summary_source = summary_source
             existing.created_at = datetime.utcnow()
             db.commit()
-            db.refresh(existing)
-            if existing.job is None:
-                existing.job = job
+            existing = (
+                db.query(SearchEntry)
+                .options(joinedload(SearchEntry.job).joinedload(Job.application))
+                .filter(SearchEntry.id == existing.id)
+                .one()
+            )
             yield existing
 
 

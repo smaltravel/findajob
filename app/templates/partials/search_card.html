@@ -1,5 +1,6 @@
 {% set vacancy = entry.job %}
-<article class="job-card" data-entry-id="{{ entry.id }}">
+{% set status = vacancy_status(vacancy) %}
+<article class="job-card" data-entry-id="{{ entry.id }}" data-job-id="{{ vacancy.id if vacancy else '' }}" data-status="{{ status }}">
   <header class="job-card-head">
     <div>
       <h3>{{ vacancy.title }}</h3>
@@ -33,12 +34,37 @@
       </div>
     </div>
   </header>
+  <div class="job-card-tags">
+    {% if entry.direction %}<span class="tag tag-direction">{{ entry.direction }}</span>{% endif %}
+    {% if entry.match_band %}<span class="tag tag-band">{{ band_label(entry.match_band) }}</span>{% endif %}
+    <span class="tag tag-status">{{ status_label(status) }}</span>
+  </div>
   <p class="job-card-body">{{ entry.summary }}</p>
   <footer class="job-card-footer">
     {% if vacancy.url %}
       <a href="{{ vacancy.url }}" target="_blank" rel="noreferrer">{{ vacancy.url }}</a>
     {% else %}
       <span class="muted">No vacancy link stored</span>
+    {% endif %}
+    {% if vacancy %}
+      <div class="job-card-actions">
+        <button
+          type="button"
+          class="icon-btn ghost job-delete"
+          data-vacancy-action="delete"
+          data-job-id="{{ vacancy.id }}"
+          aria-label="Delete vacancy"
+          title="Delete vacancy"
+        >
+          <span class="material-symbols-outlined" aria-hidden="true">delete</span>
+        </button>
+        {% if status != "skipped" %}
+          <button type="button" class="skip" data-vacancy-action="skip" data-job-id="{{ vacancy.id }}">Skip</button>
+        {% endif %}
+        {% if next_action_label(status) %}
+          <button type="button" data-vacancy-action="advance" data-job-id="{{ vacancy.id }}">{{ next_action_label(status) }}</button>
+        {% endif %}
+      </div>
     {% endif %}
   </footer>
 </article>

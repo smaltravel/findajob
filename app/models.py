@@ -12,12 +12,41 @@ from app.db import Base
 APPLICATION_STATUSES = (
     "new",
     "skipped",
-    "packet_ready",
     "applied",
-    "reject",
-    "invite",
-    "ghost",
+    "first_interview",
+    "second_interview",
+    "offer_received",
+    "offer_accepted",
 )
+STATUS_LABELS = {
+    "new": "New",
+    "skipped": "Skipped",
+    "applied": "Applied",
+    "first_interview": "First interview",
+    "second_interview": "Second interview",
+    "offer_received": "Offer received",
+    "offer_accepted": "Offer accepted",
+}
+NEXT_STATUS = {
+    "new": "applied",
+    "applied": "first_interview",
+    "first_interview": "second_interview",
+    "second_interview": "offer_received",
+    "offer_received": "offer_accepted",
+}
+NEXT_ACTION_LABELS = {
+    "new": "Apply",
+    "applied": "First interview",
+    "first_interview": "Second interview",
+    "second_interview": "Offer received",
+    "offer_received": "Offer accepted",
+}
+LEGACY_STATUS_MAP = {
+    "packet_ready": "applied",
+    "reject": "skipped",
+    "invite": "first_interview",
+    "ghost": "skipped",
+}
 
 
 class AppSetting(Base):
@@ -81,7 +110,7 @@ class Job(Base):
         DateTime, default=datetime.datetime.utcnow
     )
 
-    application: Mapped["Application"] = relationship(
+    application: Mapped["Application | None"] = relationship(
         back_populates="job", uselist=False, cascade="all, delete-orphan"
     )
     search_entries: Mapped[list["SearchEntry"]] = relationship(back_populates="job")
